@@ -1,0 +1,30 @@
+<?php
+
+use App\Http\Controllers\V1\AttendanceController;
+use App\Http\Controllers\V1\AttendanceQrController;
+use App\Http\Controllers\V1\DailyTaskController;
+use App\Http\Controllers\V1\EmployeeWorkspaceController;
+use Illuminate\Support\Facades\Route;
+
+Route::prefix('v1')->group(function () {
+    Route::prefix('attendance/qr')->middleware('throttle:qr-attendance')->group(function () {
+        Route::post('/check-in', [AttendanceQrController::class, 'checkIn']);
+        Route::post('/check-out', [AttendanceQrController::class, 'checkOut']);
+    });
+
+    Route::middleware(['auth:api', 'active'])->group(function () {
+        Route::get('/attendance', [AttendanceController::class, 'index']);
+        Route::post('/attendance/check-in', [AttendanceController::class, 'checkIn'])
+            ->middleware('throttle:10,1');
+        Route::post('/attendance/check-out', [AttendanceController::class, 'checkOut'])
+            ->middleware('throttle:10,1');
+        Route::get('/daily-tasks', [DailyTaskController::class, 'index']);
+        Route::post('/daily-tasks', [DailyTaskController::class, 'store']);
+        Route::patch('/daily-tasks/{dailyTask}', [DailyTaskController::class, 'update']);
+        Route::delete('/daily-tasks/{dailyTask}', [DailyTaskController::class, 'destroy']);
+        Route::get('/employee/assigned-tasks', [EmployeeWorkspaceController::class, 'myTasks']);
+        Route::patch('/employee/assigned-tasks/{assignedTask}', [EmployeeWorkspaceController::class, 'updateTask']);
+        Route::get('/employee/messages', [EmployeeWorkspaceController::class, 'myMessages']);
+        Route::patch('/employee/messages/{employeeMessage}/read', [EmployeeWorkspaceController::class, 'readMessage']);
+    });
+});
