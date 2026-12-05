@@ -32,6 +32,7 @@ class UpdateEmployeeRequest extends FormRequest
             'phone' => ['sometimes', 'required', 'string', 'regex:/^(?=(?:\\D*\\d){7})[0-9+().\\s-]{7,30}$/'],
             'address' => ['sometimes', 'required', 'string', 'max:2000'],
             'birth_date' => ['sometimes', 'required', 'date_format:Y-m-d', 'before:today'],
+            'department_id' => ['sometimes', 'nullable', 'uuid', 'exists:departments,uuid'],
             'photo' => ['sometimes', 'nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'role' => ['prohibited'],
             'is_active' => ['prohibited'],

@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreEmployeeRequest;
 use App\Http\Requests\Admin\UpdateEmployeeRequest;
 use App\Http\Resources\V1\UserResource;
+use App\Models\Department;
 use App\Models\User;
 use App\Models\WorkSite;
 use App\Repositories\Contracts\Attendance\AttendanceBadgeRepositoryInterface;
@@ -14,6 +15,7 @@ use App\Repositories\Contracts\User\UserRepositoryInterface;
 use App\Repositories\Contracts\WorkSchedule\WorkScheduleRepositoryInterface;
 use App\Services\Attendance\AttendanceBadgeEmailService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -30,11 +32,12 @@ class AdminUserController extends Controller
         private readonly AttendanceBadgeEmailService $badgeEmail,
     ) {}
 
-    public function index(\Illuminate\Http\Request $request): AnonymousResourceCollection
+    public function index(Request $request): AnonymousResourceCollection
     {
         $filters = $request->validate([
             'search' => ['sometimes', 'nullable', 'string', 'max:255'],
             'status' => ['sometimes', 'in:active,inactive'],
+            'department_id' => ['sometimes', 'uuid', 'exists:departments,uuid'],
         ]);
 
         return UserResource::collection($this->users->paginateEmployees($filters));
@@ -46,7 +49,7 @@ class AdminUserController extends Controller
             return response()->json(['message' => 'Seuls les employés peuvent être consultés ici.'], 404);
         }
 
-        return UserResource::make($user)->response();
+        return UserResource::make($user->load('department:uuid,name'))->response();
     }
 
     public function store(StoreEmployeeRequest $request): JsonResponse
@@ -143,6 +146,14 @@ class AdminUserController extends Controller
         }
 
         $changes = $request->validated();
+        if (isset($changes['department_id'])
+            && $changes['department_id'] !== $user->department_id
+            && ! Department::query()->whereKey($changes['department_id'])->where('is_active', true)->exists()) {
+            return response()->json([
+                'message' => 'Un nouvel employé ne peut être rattaché qu’à un département actif.',
+                'errors' => ['department_id' => ['Sélectionnez un département actif.']],
+            ], 422);
+        }
         $photo = $request->file('photo');
         unset($changes['photo']);
         $oldPhotoPath = $user->photo_path;

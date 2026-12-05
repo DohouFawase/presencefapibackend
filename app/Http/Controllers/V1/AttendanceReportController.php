@@ -5,15 +5,48 @@ namespace App\Http\Controllers\V1;
 use App\Http\Controllers\Controller;
 use App\Models\AbsenceAlert;
 use App\Models\Attendance;
+use App\Models\Department;
 use App\Models\LeaveRequest;
 use App\Models\User;
 use App\Models\WorkSite;
+use App\Services\Reports\ExcelExportService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class AttendanceReportController extends Controller
 {
+    public function export(Request $request, ExcelExportService $excel): JsonResponse|BinaryFileResponse
+    {
+        $response = $this->__invoke($request);
+        if ($response->getStatusCode() >= 400) {
+            return $response;
+        }
+
+        $report = $response->getData(true)['data'];
+        $rows = collect($report['employees'])->map(fn (array $employee): array => [
+            $employee['employee_name'],
+            implode(', ', $employee['sites']),
+            $employee['attendance_count'],
+            round($employee['worked_minutes'] / 60, 2),
+            $employee['late_arrivals'],
+            $employee['late_minutes'],
+            $employee['absence_alerts'],
+            $employee['paid_leave_requests'],
+            $employee['sick_leave_requests'],
+            $employee['unpaid_leave_requests'],
+            $employee['unjustified_absence_requests'],
+        ]);
+
+        return $excel->download(
+            "rapport-presences-{$report['period']['from']}-{$report['period']['to']}.xlsx",
+            'Présences',
+            ['Employé', 'Sites', 'Pointages', 'Heures travaillées', 'Retards', 'Minutes de retard', 'Absences', 'Congés payés', 'Congés maladie', 'Congés sans solde', 'Absences injustifiées'],
+            $rows,
+        );
+    }
+
     public function filters(): JsonResponse
     {
         return response()->json([
@@ -25,6 +58,7 @@ class AttendanceReportController extends Controller
                 'work_sites' => WorkSite::query()
                     ->orderBy('name')
                     ->get(['uuid', 'name', 'is_active']),
+                'departments' => Department::query()->where('is_active', true)->orderBy('name')->get(['uuid', 'name']),
             ],
         ]);
     }
@@ -36,6 +70,7 @@ class AttendanceReportController extends Controller
             'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
             'user_id' => ['sometimes', 'uuid', 'exists:users,uuid'],
             'work_site_id' => ['sometimes', 'uuid', 'exists:work_sites,uuid'],
+            'department_id' => ['sometimes', 'uuid', 'exists:departments,uuid'],
         ]);
 
         if (Carbon::parse($filters['from'])->diffInDays(Carbon::parse($filters['to'])) > 365) {
@@ -74,6 +109,7 @@ class AttendanceReportController extends Controller
             ])
             ->whereBetween('attendance_date', [$filters['from'], $filters['to']])
             ->whereHas('user', fn ($query) => $query->where('role', 'employee'))
+            ->when(isset($filters['department_id']), fn ($query) => $query->whereHas('user', fn ($userQuery) => $userQuery->where('department_id', $filters['department_id'])))
             ->when(isset($filters['user_id']), fn ($query) => $query->where('user_id', $filters['user_id']))
             ->when(isset($filters['work_site_id']), fn ($query) => $query->where('work_site_id', $filters['work_site_id']))
             ->get();
@@ -115,6 +151,7 @@ class AttendanceReportController extends Controller
             ->whereDate('start_date', '<=', $filters['to'])
             ->whereDate('end_date', '>=', $filters['from'])
             ->when(isset($filters['user_id']), fn ($query) => $query->where('user_id', $filters['user_id']))
+            ->when(isset($filters['department_id']), fn ($query) => $query->whereHas('user', fn ($userQuery) => $userQuery->where('department_id', $filters['department_id'])))
             ->when(
                 isset($filters['work_site_id']),
                 fn ($query) => $query->whereHas(
@@ -142,6 +179,7 @@ class AttendanceReportController extends Controller
             ])
             ->whereBetween('attendance_date', [$filters['from'], $filters['to']])
             ->whereHas('user', fn ($query) => $query->where('role', 'employee'))
+            ->when(isset($filters['department_id']), fn ($query) => $query->whereHas('user', fn ($userQuery) => $userQuery->where('department_id', $filters['department_id'])))
             ->when(isset($filters['user_id']), fn ($query) => $query->where('user_id', $filters['user_id']))
             ->when(
                 isset($filters['work_site_id']),

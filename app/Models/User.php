@@ -8,12 +8,13 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use PHPOpenSourceSaver\JWTAuth\Contracts\JWTSubject;
 
-#[Fillable(['name', 'last_name', 'email', 'phone', 'address', 'birth_date', 'photo_path', 'password', 'role'])]
+#[Fillable(['name', 'last_name', 'email', 'phone', 'address', 'birth_date', 'photo_path', 'password', 'role', 'department_id'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable implements JWTSubject
 {
@@ -61,6 +62,11 @@ class User extends Authenticatable implements JWTSubject
         return $this->hasMany(WorkSchedule::class, 'user_id', 'uuid');
     }
 
+    public function department(): BelongsTo
+    {
+        return $this->belongsTo(Department::class, 'department_id', 'uuid');
+    }
+
     public function attendances(): HasMany
     {
         return $this->hasMany(Attendance::class, 'user_id', 'uuid');
@@ -84,6 +90,11 @@ class User extends Authenticatable implements JWTSubject
     public function employeeMessages(): HasMany
     {
         return $this->hasMany(EmployeeMessage::class, 'employee_id', 'uuid');
+    }
+
+    public function compensations(): HasMany
+    {
+        return $this->hasMany(EmployeeCompensation::class, 'employee_id', 'uuid');
     }
 
     public function isAdmin(): bool

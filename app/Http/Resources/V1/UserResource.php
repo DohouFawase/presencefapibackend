@@ -28,6 +28,11 @@ class UserResource extends JsonResource
                 ? '/api/backend/v1/users/'.$this->uuid.'/photo'
                 : null,
             'role' => $this->role,
+            'department_id' => $this->department_id,
+            'department' => $this->whenLoaded('department', fn () => [
+                'uuid' => $this->department?->uuid,
+                'name' => $this->department?->name,
+            ]),
             'is_active' => $this->is_active,
             'email_verified_at' => $this->email_verified_at?->toIso8601String(),
             'last_login_at' => $this->last_login_at?->toIso8601String(),

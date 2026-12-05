@@ -12,7 +12,9 @@ class UserRepository implements UserRepositoryInterface
     public function paginateEmployees(array $filters = []): LengthAwarePaginator
     {
         return User::query()
+            ->with('department:uuid,name')
             ->where('role', 'employee')
+            ->when(isset($filters['department_id']), fn ($query) => $query->where('department_id', $filters['department_id']))
             ->when(isset($filters['status']), fn ($query) => $query->where('is_active', $filters['status'] === 'active'))
             ->when(filled($filters['search'] ?? null), fn ($query) => $query->where(fn ($searchQuery) => $searchQuery
                 ->where('name', 'like', '%'.$filters['search'].'%')
@@ -33,6 +35,7 @@ class UserRepository implements UserRepositoryInterface
             'phone' => $data['phone'],
             'address' => $data['address'],
             'birth_date' => $data['birth_date'],
+            'department_id' => $data['department_id'] ?? null,
             'photo_path' => $data['photo_path'] ?? null,
             'password' => $data['password'],
             'role' => 'employee',
@@ -49,7 +52,7 @@ class UserRepository implements UserRepositoryInterface
 
         $user->save();
 
-        return $user->refresh();
+        return $user->refresh()->load('department:uuid,name');
     }
 
     public function deactivateEmployee(User $user): bool

@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\V1\WorkScheduleResource;
 use App\Models\User;
 use App\Models\WorkSchedule;
-use App\Models\WorkSite;
 use App\Repositories\Contracts\WorkSchedule\WorkScheduleRepositoryInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -129,6 +128,7 @@ class WorkScheduleController extends Controller
                     ->where('user_id', $user->uuid)
                     ->where('weekday', $weekday)
                     ->where('work_site_id', $data['work_site_id'])
+                    ->whereDoesntHave('attendances')
                     ->first();
 
                 if ($schedule) {
@@ -198,6 +198,14 @@ class WorkScheduleController extends Controller
             422,
             'Les horaires sont limités du lundi au vendredi.',
         );
+        if ($workSchedule->attendances()->exists() && array_intersect(
+            ['user_id', 'work_site_id', 'weekday', 'start_time', 'end_time', 'grace_period_minutes'],
+            array_keys($data),
+        )) {
+            return response()->json([
+                'message' => 'Cet horaire possède un historique de pointage. Créez un nouvel horaire pour conserver les anciens calculs.',
+            ], 409);
+        }
         $workSchedule = $this->workSchedules->update($workSchedule, $data);
 
         return WorkScheduleResource::make($workSchedule)->response();

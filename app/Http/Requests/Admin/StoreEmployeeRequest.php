@@ -22,6 +22,7 @@ class StoreEmployeeRequest extends FormRequest
             'birth_date' => ['required', 'date_format:Y-m-d', 'before:today'],
             'photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'work_site_id' => ['required', 'uuid', 'exists:work_sites,uuid'],
+            'department_id' => ['nullable', 'uuid', 'exists:departments,uuid,is_active,1'],
             'workdays' => ['sometimes', 'required', 'array', 'min:1', 'max:5'],
             'workdays.*' => ['required', 'integer', 'between:1,5', 'distinct'],
             'role' => ['prohibited'],
