@@ -39,6 +39,7 @@ Route::prefix('v1')->middleware(['auth:api', 'active'])->group(function () {
         Route::post('/admin/schedule-templates/{scheduleTemplate}/apply', [WorkScheduleTemplateController::class, 'apply']);
         Route::apiResource('/admin/schedule-templates', WorkScheduleTemplateController::class);
         Route::get('/admin/assigned-tasks', [EmployeeWorkspaceController::class, 'adminTasks']);
+        Route::post('/admin/mission-suggestions', [EmployeeWorkspaceController::class, 'missionSuggestions']);
         Route::post('/admin/assigned-tasks', [EmployeeWorkspaceController::class, 'assignTask']);
         Route::post('/admin/employee-messages', [EmployeeWorkspaceController::class, 'sendMessage']);
         Route::get('/admin/users', [AdminUserController::class, 'index']);
@@ -78,6 +79,7 @@ Route::prefix('v1')->middleware(['auth:api', 'active'])->group(function () {
         Route::post('/hr/schedule-templates/{scheduleTemplate}/apply', [WorkScheduleTemplateController::class, 'apply']);
         Route::apiResource('/hr/schedule-templates', WorkScheduleTemplateController::class);
         Route::get('/hr/users', [AdminUserController::class, 'index']);
+        Route::post('/hr/mission-suggestions', [EmployeeWorkspaceController::class, 'missionSuggestions']);
         Route::get('/hr/users/{user}', [AdminUserController::class, 'show']);
         Route::post('/hr/users', [AdminUserController::class, 'store']);
         Route::patch('/hr/users/{user}', [AdminUserController::class, 'update']);

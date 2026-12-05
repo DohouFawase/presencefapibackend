@@ -10,9 +10,31 @@ use App\Models\DailyTask;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Carbon;
+use Illuminate\Validation\ValidationException;
 
 class DailyTaskController extends Controller
 {
+    public function range(Request $request): AnonymousResourceCollection
+    {
+        $range = $request->validate([
+            'from' => ['required', 'date_format:Y-m-d'],
+            'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+        ]);
+
+        if (Carbon::parse($range['from'])->diffInDays(Carbon::parse($range['to'])) > 31) {
+            throw ValidationException::withMessages(['to' => ['La période de l’agenda ne peut pas dépasser 31 jours.']]);
+        }
+
+        return DailyTaskResource::collection(DailyTask::query()
+            ->where('user_id', $request->user()->uuid)
+            ->whereBetween('task_date', [$range['from'], $range['to']])
+            ->orderBy('task_date')
+            ->orderBy('completed_at')
+            ->latest('created_at')
+            ->get());
+    }
+
     public function index(Request $request): AnonymousResourceCollection
     {
         $filters = $request->validate([

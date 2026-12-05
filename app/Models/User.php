@@ -14,7 +14,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use PHPOpenSourceSaver\JWTAuth\Contracts\JWTSubject;
 
-#[Fillable(['name', 'last_name', 'job_title', 'hired_at', 'email', 'phone', 'address', 'birth_date', 'photo_path', 'password', 'role', 'department_id'])]
+#[Fillable(['name', 'last_name', 'job_title', 'hired_at', 'email', 'phone', 'address', 'birth_date', 'photo_path', 'password', 'role', 'department_id', 'skills'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable implements JWTSubject
 {
@@ -45,6 +45,7 @@ class User extends Authenticatable implements JWTSubject
             'hired_at' => 'date',
             'password' => 'hashed',
             'is_active' => 'boolean',
+            'skills' => 'array',
         ];
     }
 

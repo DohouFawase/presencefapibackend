@@ -19,10 +19,13 @@ Route::prefix('v1')->group(function () {
         Route::post('/attendance/check-out', [AttendanceController::class, 'checkOut'])
             ->middleware('throttle:10,1');
         Route::get('/daily-tasks', [DailyTaskController::class, 'index']);
+        Route::get('/daily-tasks/range', [DailyTaskController::class, 'range']);
         Route::post('/daily-tasks', [DailyTaskController::class, 'store']);
         Route::patch('/daily-tasks/{dailyTask}', [DailyTaskController::class, 'update']);
         Route::delete('/daily-tasks/{dailyTask}', [DailyTaskController::class, 'destroy']);
         Route::get('/employee/assigned-tasks', [EmployeeWorkspaceController::class, 'myTasks']);
+        Route::get('/employee/skills', [EmployeeWorkspaceController::class, 'mySkills']);
+        Route::put('/employee/skills', [EmployeeWorkspaceController::class, 'updateMySkills']);
         Route::patch('/employee/assigned-tasks/{assignedTask}', [EmployeeWorkspaceController::class, 'updateTask']);
         Route::get('/employee/messages', [EmployeeWorkspaceController::class, 'myMessages']);
         Route::patch('/employee/messages/{employeeMessage}/read', [EmployeeWorkspaceController::class, 'readMessage']);
