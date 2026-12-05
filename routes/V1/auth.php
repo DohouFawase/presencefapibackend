@@ -18,6 +18,10 @@ Route::middleware(['auth:api', 'active'])->group(function () {
     Route::post('/refresh', [AuthController::class, 'refresh']);
     Route::get('/me', [AuthController::class, 'me']);
     Route::patch('/v1/account/password', [AccountController::class, 'updatePassword']);
+    Route::patch('/v1/account/profile', [AccountController::class, 'updateProfile']);
+    Route::post('/v1/account/profile', [AccountController::class, 'updateProfile']);
+    Route::get('/v1/account/notification-preferences', [AccountController::class, 'notificationPreferences']);
+    Route::put('/v1/account/notification-preferences', [AccountController::class, 'updateNotificationPreferences']);
 
     // Renvoyer l'email de vérification
     Route::post('/email/verification-notification', [AuthController::class, 'resendVerification'])

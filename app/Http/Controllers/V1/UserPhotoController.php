@@ -13,8 +13,8 @@ class UserPhotoController extends Controller
     public function show(Request $request, User $user): StreamedResponse
     {
         abort_unless(
-            $user->role === 'employee'
-                && ($request->user()->isAdmin() || $request->user()->uuid === $user->uuid)
+            ($request->user()->uuid === $user->uuid
+                || ($user->role === 'employee' && ($request->user()->isAdmin() || $request->user()->isHr())))
                 && $user->photo_path
                 && Storage::disk(config('filesystems.employee_photos_disk', 'local'))->exists($user->photo_path),
             404,

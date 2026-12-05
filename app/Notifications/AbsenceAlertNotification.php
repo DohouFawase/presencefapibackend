@@ -12,7 +12,9 @@ class AbsenceAlertNotification extends Notification
 
     public function via(object $notifiable): array
     {
-        return ['database', 'broadcast'];
+        return ($notifiable->notification_preferences['missingAttendance'] ?? true)
+            ? ['database', 'broadcast']
+            : [];
     }
 
     public function toArray(object $notifiable): array

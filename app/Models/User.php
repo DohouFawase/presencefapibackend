@@ -14,10 +14,15 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use PHPOpenSourceSaver\JWTAuth\Contracts\JWTSubject;
 
-#[Fillable(['name', 'last_name', 'job_title', 'hired_at', 'email', 'phone', 'address', 'birth_date', 'photo_path', 'password', 'role', 'department_id', 'skills'])]
+#[Fillable(['name', 'last_name', 'job_title', 'hired_at', 'email', 'phone', 'address', 'birth_date', 'photo_path', 'password', 'role', 'department_id', 'skills', 'notification_preferences'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable implements JWTSubject
 {
+    public const DEFAULT_NOTIFICATION_PREFERENCES = [
+        'missingAttendance' => true,
+        'lateArrivals' => true,
+        'leaveRequests' => true,
+    ];
     /** @use HasFactory<UserFactory> */
     use HasFactory, HasUuids, Notifiable;
 
@@ -46,6 +51,7 @@ class User extends Authenticatable implements JWTSubject
             'password' => 'hashed',
             'is_active' => 'boolean',
             'skills' => 'array',
+            'notification_preferences' => 'array',
         ];
     }
 
