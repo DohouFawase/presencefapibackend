@@ -9,6 +9,7 @@ use App\Http\Resources\V1\LeaveRequestResource;
 use App\Models\LeaveRequest;
 use App\Models\User;
 use App\Notifications\LeaveRequestNotification;
+use App\Services\Hr\HrAuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -99,6 +100,7 @@ class LeaveRequestController extends Controller
     public function review(
         ReviewLeaveRequestInput $request,
         LeaveRequest $leaveRequest,
+        HrAuditLogger $audit,
     ): JsonResponse {
         $reviewed = DB::transaction(function () use ($request, $leaveRequest): ?LeaveRequest {
             $lockedRequest = LeaveRequest::query()
@@ -124,6 +126,8 @@ class LeaveRequestController extends Controller
                 'message' => 'Cette demande a déjà été traitée.',
             ], 409);
         }
+
+        $audit->record($request->user(), 'leave_request_reviewed', 'leave_request', $reviewed->uuid, $reviewed->user, ['status' => 'pending'], ['status' => $reviewed->status, 'reviewed_at' => $reviewed->reviewed_at?->toIso8601String()]);
 
         $reviewed->user->notify(new LeaveRequestNotification($reviewed, false));
 

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\EmployeeCompensation;
 use App\Models\User;
 use App\Services\Reports\ExcelExportService;
+use App\Services\Hr\HrAuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -22,7 +23,7 @@ class PayrollController extends Controller
         return response()->json(['data' => $user->compensations()->orderByDesc('effective_from')->get()]);
     }
 
-    public function setCompensation(Request $request, User $user): JsonResponse
+    public function setCompensation(Request $request, User $user, HrAuditLogger $audit): JsonResponse
     {
         abort_unless($user->role === 'employee', 404);
         $data = $request->validate([
@@ -31,6 +32,11 @@ class PayrollController extends Controller
             'effective_from' => ['required', 'date_format:Y-m-d'],
             'effective_until' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'after_or_equal:effective_from'],
         ]);
+        $previousCompensation = $user->compensations()
+            ->whereDate('effective_from', '<=', $data['effective_from'])
+            ->where(fn ($query) => $query->whereNull('effective_until')->orWhereDate('effective_until', '>=', $data['effective_from']))
+            ->orderByDesc('effective_from')
+            ->first();
 
         $compensation = DB::transaction(function () use ($data, $request, $user): EmployeeCompensation {
             $overlapping = $user->compensations()
@@ -55,6 +61,18 @@ class PayrollController extends Controller
                 'created_by' => $request->user()->uuid,
             ]);
         });
+
+        $audit->record($request->user(), 'salary_updated', 'employee_compensation', $compensation->uuid, $user, $previousCompensation ? [
+            'monthly_amount' => $previousCompensation->monthly_amount,
+            'currency' => $previousCompensation->currency,
+            'effective_from' => $previousCompensation->effective_from?->toDateString(),
+            'effective_until' => $previousCompensation->effective_until?->toDateString(),
+        ] : null, [
+            'monthly_amount' => $compensation->monthly_amount,
+            'currency' => $compensation->currency,
+            'effective_from' => $compensation->effective_from?->toDateString(),
+            'effective_until' => $compensation->effective_until?->toDateString(),
+        ]);
 
         return response()->json(['data' => $compensation], 201);
     }

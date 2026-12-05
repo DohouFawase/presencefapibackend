@@ -20,6 +20,8 @@ class UserResource extends JsonResource
             'uuid' => $this->uuid,
             'name' => $this->name,
             'last_name' => $this->last_name,
+            'job_title' => $this->job_title,
+            'hired_at' => $this->hired_at?->toDateString(),
             'email' => $this->email,
             'phone' => $this->phone,
             'address' => $this->address,

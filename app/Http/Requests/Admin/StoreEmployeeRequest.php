@@ -16,6 +16,8 @@ class StoreEmployeeRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:255'],
             'last_name' => ['required', 'string', 'max:255'],
+            'job_title' => ['required', 'string', 'max:255'],
+            'hired_at' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
             'phone' => ['required', 'string', 'regex:/^(?=(?:\\D*\\d){7})[0-9+().\\s-]{7,30}$/'],
             'address' => ['required', 'string', 'max:2000'],

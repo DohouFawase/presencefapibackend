@@ -21,6 +21,8 @@ class UpdateEmployeeRequest extends FormRequest
         return [
             'name' => ['sometimes', 'required', 'string', 'max:255'],
             'last_name' => ['sometimes', 'required', 'string', 'max:255'],
+            'job_title' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'hired_at' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'email' => [
                 'sometimes',
                 'required',

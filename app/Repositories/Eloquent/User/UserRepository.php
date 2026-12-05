@@ -31,6 +31,8 @@ class UserRepository implements UserRepositoryInterface
         return User::query()->create([
             'name' => $data['name'],
             'last_name' => $data['last_name'],
+            'job_title' => $data['job_title'],
+            'hired_at' => $data['hired_at'],
             'email' => $data['email'],
             'phone' => $data['phone'],
             'address' => $data['address'],

@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use App\Services\Hr\HrAuditLogger;
 
 class WorkScheduleTemplateController extends Controller
 {
@@ -31,11 +32,12 @@ class WorkScheduleTemplateController extends Controller
             ->paginate(20));
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, HrAuditLogger $audit): JsonResponse
     {
         $data = $request->validate($this->rules());
         $data['weekdays'] = array_map('intval', $data['weekdays']);
         $template = WorkScheduleTemplate::create($data);
+        $audit->record($request->user(), 'schedule_template_created', 'work_schedule_template', $template->uuid, null, null, ['name' => $template->name, 'weekdays' => $template->weekdays, 'start_time' => $template->start_time, 'end_time' => $template->end_time]);
 
         return WorkScheduleTemplateResource::make($template->load('workSite:uuid,name'))
             ->response()->setStatusCode(201);
@@ -46,25 +48,31 @@ class WorkScheduleTemplateController extends Controller
         return WorkScheduleTemplateResource::make($scheduleTemplate->load('workSite:uuid,name'));
     }
 
-    public function update(Request $request, WorkScheduleTemplate $scheduleTemplate): WorkScheduleTemplateResource
+    public function update(Request $request, WorkScheduleTemplate $scheduleTemplate, HrAuditLogger $audit): WorkScheduleTemplateResource
     {
         $data = $request->validate($this->rules(true, $scheduleTemplate));
         if (isset($data['weekdays'])) {
             $data['weekdays'] = array_map('intval', $data['weekdays']);
         }
+        $before = $scheduleTemplate->only(array_keys($data));
         $scheduleTemplate->update($data);
+        $after = $scheduleTemplate->only(array_keys($data));
+        if ($before !== $after) {
+            $audit->record($request->user(), 'schedule_template_updated', 'work_schedule_template', $scheduleTemplate->uuid, null, $before, $after);
+        }
 
         return WorkScheduleTemplateResource::make($scheduleTemplate->refresh()->load('workSite:uuid,name'));
     }
 
-    public function destroy(WorkScheduleTemplate $scheduleTemplate): JsonResponse
+    public function destroy(Request $request, WorkScheduleTemplate $scheduleTemplate, HrAuditLogger $audit): JsonResponse
     {
+        $audit->record($request->user(), 'schedule_template_deleted', 'work_schedule_template', $scheduleTemplate->uuid, null, ['name' => $scheduleTemplate->name]);
         $scheduleTemplate->delete();
 
         return response()->json(status: 204);
     }
 
-    public function apply(Request $request, WorkScheduleTemplate $scheduleTemplate): JsonResponse
+    public function apply(Request $request, WorkScheduleTemplate $scheduleTemplate, HrAuditLogger $audit): JsonResponse
     {
         abort_unless($scheduleTemplate->is_active, 409, 'Ce modèle d’horaire est inactif.');
         $data = $request->validate([
@@ -119,6 +127,15 @@ class WorkScheduleTemplateController extends Controller
                 }
             }
         });
+
+        foreach ($users as $user) {
+            $audit->record($request->user(), 'schedule_template_applied', 'work_schedule_template', $scheduleTemplate->uuid, $user, null, [
+                'template_name' => $scheduleTemplate->name,
+                'weekdays' => $scheduleTemplate->weekdays,
+                'start_time' => $scheduleTemplate->start_time,
+                'end_time' => $scheduleTemplate->end_time,
+            ]);
+        }
 
         return response()->json(['message' => 'Le modèle a été appliqué à '.$users->count().' employé(s).']);
     }
