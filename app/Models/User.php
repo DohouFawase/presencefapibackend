@@ -22,6 +22,7 @@ class User extends Authenticatable implements JWTSubject
         'missingAttendance' => true,
         'lateArrivals' => true,
         'leaveRequests' => true,
+        'birthdayGreetings' => true,
     ];
     /** @use HasFactory<UserFactory> */
     use HasFactory, HasUuids, Notifiable;

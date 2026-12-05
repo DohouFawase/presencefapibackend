@@ -62,11 +62,13 @@ class AccountController extends Controller
 
     public function updateNotificationPreferences(Request $request): JsonResponse
     {
-        $preferences = $request->validate([
+        $validated = $request->validate([
             'missingAttendance' => ['required', 'boolean'],
             'lateArrivals' => ['required', 'boolean'],
             'leaveRequests' => ['required', 'boolean'],
+            'birthdayGreetings' => ['sometimes', 'boolean'],
         ]);
+        $preferences = array_replace(User::DEFAULT_NOTIFICATION_PREFERENCES, $request->user()->notification_preferences ?? [], $validated);
         $request->user()->update(['notification_preferences' => $preferences]);
 
         return response()->json(['data' => $preferences]);
