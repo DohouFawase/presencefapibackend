@@ -23,6 +23,8 @@ class User extends Authenticatable implements JWTSubject
         'lateArrivals' => true,
         'leaveRequests' => true,
         'birthdayGreetings' => true,
+        'salaryUpdates' => true,
+        'hrRequests' => true,
     ];
     /** @use HasFactory<UserFactory> */
     use HasFactory, HasUuids, Notifiable;
@@ -106,6 +108,16 @@ class User extends Authenticatable implements JWTSubject
         return $this->hasMany(EmployeeCompensation::class, 'employee_id', 'uuid');
     }
 
+    public function payrollPayments(): HasMany
+    {
+        return $this->hasMany(PayrollPayment::class, 'employee_id', 'uuid');
+    }
+
+    public function employeeHrRequests(): HasMany
+    {
+        return $this->hasMany(EmployeeHrRequest::class, 'employee_id', 'uuid');
+    }
+
     public function lifecycleTasks(): HasMany
     {
         return $this->hasMany(EmployeeLifecycleTask::class, 'employee_id', 'uuid');
@@ -114,6 +126,11 @@ class User extends Authenticatable implements JWTSubject
     public function hrAuditEntries(): HasMany
     {
         return $this->hasMany(HrAuditLog::class, 'employee_id', 'uuid');
+    }
+
+    public function hrRequests(): HasMany
+    {
+        return $this->hasMany(EmployeeHrRequest::class, 'employee_id', 'uuid');
     }
 
     public function isAdmin(): bool

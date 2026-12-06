@@ -67,6 +67,8 @@ class AccountController extends Controller
             'lateArrivals' => ['required', 'boolean'],
             'leaveRequests' => ['required', 'boolean'],
             'birthdayGreetings' => ['sometimes', 'boolean'],
+            'salaryUpdates' => ['sometimes', 'boolean'],
+            'hrRequests' => ['sometimes', 'boolean'],
         ]);
         $preferences = array_replace(User::DEFAULT_NOTIFICATION_PREFERENCES, $request->user()->notification_preferences ?? [], $validated);
         $request->user()->update(['notification_preferences' => $preferences]);
