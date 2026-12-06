@@ -10,3 +10,4 @@ Artisan::command('inspire', function () {
 
 Schedule::command('attendance:notify-absences')->everyMinute()->withoutOverlapping();
 Schedule::command('daily-tasks:send-report')->everyMinute()->withoutOverlapping();
+Schedule::command('birthdays:send-greetings')->dailyAt('08:00')->withoutOverlapping();

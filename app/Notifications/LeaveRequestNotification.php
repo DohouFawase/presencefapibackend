@@ -18,7 +18,9 @@ class LeaveRequestNotification extends Notification
      */
     public function via(object $notifiable): array
     {
-        return ['database', 'broadcast'];
+        return ($notifiable->notification_preferences['leaveRequests'] ?? true)
+            ? ['database', 'broadcast']
+            : [];
     }
 
     /**
