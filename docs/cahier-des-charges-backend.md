@@ -2,8 +2,8 @@
 
 **Projet :** Gestion de présence et de tâches des employés  
 **Périmètre :** API Laravel du dossier `backapi`  
-**Version du document :** 1.0  
-**Date :** 4 décembre 2026
+**Version du document :** 1.2
+**Date :** 5 décembre 2026
 
 ## 1. Objet du document
 
@@ -40,10 +40,14 @@ Le backend doit notamment :
 - Demandes de congé et décisions administratives.
 - Tâches quotidiennes, missions attribuées et messages privés administrateur-employé.
 - Notifications et rapport quotidien envoyé par courriel.
+- Gestion des départements et rattachement des employés.
+- Gestion évoluée des emplois du temps et de leurs affectations.
+- Calcul estimatif de la paie à partir des règles validées par l’entreprise.
+- Export Excel des rapports autorisés.
 
-### Hors périmètre de cette version
+### Hors périmètre de la version actuellement implémentée
 
-- Paie et calcul de rémunération.
+- Émission d’un bulletin de paie légal ou paiement des salaires.
 - Gestion des contrats, des documents légaux ou des sanctions RH.
 - Application mobile native distincte du frontend web.
 - Synchronisation avec un logiciel de paie ou un système externe.
@@ -156,6 +160,54 @@ La table `daily_task_report_runs` empêche l’envoi en double pour une date. L�
 
 L’administrateur peut consulter un rapport filtré de présence et les options de filtres (employés et sites). Le rapport doit distinguer les présences, retards, absences et congés selon les règles de calcul du backend; les agrégats retournés doivent être cohérents avec la période sélectionnée.
 
+### 6.11 Départements
+
+Le système doit permettre à l’administrateur de créer, consulter, modifier, désactiver et supprimer un département. Un département comprend au minimum un nom unique, une description facultative, un statut actif et les dates de création/mise à jour.
+
+- Un employé peut être rattaché à un département; un département peut contenir plusieurs employés.
+- La création et la modification d’un employé permettent de sélectionner son département.
+- Les listes d’employés, plannings, estimations de paie et rapports de présence peuvent être filtrés par département.
+- Un département ayant encore des employés ne doit pas être supprimé directement : l’API doit demander leur réaffectation ou appliquer une règle de transfert validée.
+- Un département inactif ne peut pas recevoir de nouvelle affectation; les employés existants conservent leur historique et peuvent être réaffectés.
+
+### 6.12 Emplois du temps et modèles
+
+Les horaires hebdomadaires par employé et site restent la source des règles de pointage. L’administration peut désormais gérer des modèles réutilisables et les appliquer immédiatement à un employé ou à tous les employés actifs d’un département.
+
+Un modèle définit le nom, la description, le site, les jours de la semaine, l’heure de début et de fin, la marge de retard et son statut actif. Les pauses et dates d’effet ne sont pas encore gérées.
+
+- Un modèle appliqué remplace les jours actifs du planning de la cible.
+- Les anciens horaires liés à des pointages sont conservés et désactivés; leurs heures ne sont pas écrasées par l’application du modèle.
+- Les affectations de département sont effectuées dans une transaction.
+- Tenir compte des congés approuvés, jours non travaillés et fuseaux horaires lors du calcul des attentes de pointage.
+- Garder le comportement existant de pointage : une arrivée tardive reste enregistrée puis classée selon la marge effective.
+- Les pauses, dates d’effet, heures de nuit, jours fériés et cycles variables restent à développer.
+
+### 6.13 Calcul automatique des salaires
+
+Le module produit actuellement une **estimation mensuelle brute fixe**, à partir du montant et de la devise renseignés pour chaque employé. Il ne produit pas de net à payer ni de bulletin légal.
+
+Fonctions en place :
+
+- Enregistrer un montant mensuel brut fixe, une devise ISO à trois lettres, une date d’effet et une fin facultative; toute évolution est conservée dans l’historique.
+- Estimer le montant brut du mois si une rémunération active couvre toute la période; signaler les employés sans salaire correspondant.
+- Filtrer les estimations par département et exporter les résultats en XLSX.
+- Réserver les endpoints et écrans de rémunération aux administrateurs.
+- Afficher explicitement que le net et les retenues ne sont pas calculés.
+
+Le calcul net demeure en attente de la juridiction, de la devise par défaut, des cotisations, retenues, primes, règles de congés et absences et des paramètres fiscaux/socialement applicables. Les dispositions doivent être validées avant d’activer un calcul net ou un bulletin légal.
+
+### 6.14 Export Excel des rapports
+
+Les rapports de présence et estimations brutes de paie peuvent être exportés au format `.xlsx` depuis l’API, avec les filtres appliqués dans l’écran. Les exports de congés et missions restent à ajouter.
+
+- L’export reprend les filtres appliqués (dates, employé, site, département et statut) et indique les paramètres de génération.
+- Les colonnes sont nommées et typées; les dates/heures suivent un format cohérent et la devise est explicite dans les exports de paie.
+- L’export doit être limité au rôle administrateur, à une période et à un volume raisonnables.
+- Les valeurs textuelles sont écrites dans le classeur comme chaînes, jamais comme formules.
+- Les exports contenant des données de rémunération doivent être séparés des exports généraux, journalisés et accessibles aux seuls administrateurs habilités.
+- Les exports ne doivent pas exposer de jetons, mots de passe, coordonnées GPS précises ou autres données non nécessaires au rapport.
+
 ## 7. Catalogue des routes API
 
 Toutes les routes ci-dessous sont préfixées par `/api`, sauf mention contraire. Les endpoints métier sont sous `/v1`.
@@ -222,6 +274,21 @@ Toutes les routes ci-dessous sont préfixées par `/api`, sauf mention contraire
 | POST, DELETE | `/v1/admin/users/{user}/attendance-badge` | Émettre ou révoquer un badge de pointage. |
 | POST, DELETE | `/v1/admin/work-sites/{workSite}/attendance-kiosk` | Émettre ou révoquer un jeton kiosque. |
 
+### Routes des modules ajoutés
+
+| Méthode | Route | Fonction |
+|---|---|---|
+| GET, POST | `/v1/admin/departments` | Lister et créer des départements. |
+| GET, PATCH, DELETE | `/v1/admin/departments/{department}` | Consulter, modifier, désactiver ou supprimer un département selon ses dépendances. |
+| GET, POST | `/v1/admin/schedule-templates` | Lister et créer les modèles d’emplois du temps. |
+| GET, PATCH, DELETE | `/v1/admin/schedule-templates/{scheduleTemplate}` | Consulter, modifier ou supprimer un modèle. |
+| POST | `/v1/admin/schedule-templates/{scheduleTemplate}/apply` | Appliquer le modèle à un employé ou à un département. |
+| GET | `/v1/admin/users/{user}/compensation` | Consulter l’historique des rémunérations mensuelles brutes. |
+| POST | `/v1/admin/users/{user}/compensation` | Enregistrer une rémunération et sa date d’effet. |
+| GET | `/v1/admin/payroll/estimate?month=YYYY-MM` | Produire l’estimation mensuelle brute, filtrable par département. |
+| GET | `/v1/admin/payroll/estimate/export?month=YYYY-MM` | Exporter l’estimation en XLSX. |
+| GET | `/v1/admin/reports/attendance/export?from=YYYY-MM-DD&to=YYYY-MM-DD` | Exporter le rapport de présence filtré en XLSX. |
+
 ## 8. Contrats de données principaux
 
 Les ressources retournées par l’API doivent exposer les UUID plutôt que les clés internes de base de données.
@@ -236,6 +303,10 @@ Les ressources retournées par l’API doivent exposer les UUID plutôt que les 
 | Tâche quotidienne | `uuid`, utilisateur, date, titre, description, date de complétion. |
 | Mission | `uuid`, employé, auteur, titre, description, échéance, date de complétion. |
 | Message | `uuid`, destinataire, expéditeur, sujet, corps, date de lecture. |
+| Département | `uuid`, `name`, `description`, `is_active`, nombre d’employés. |
+| Modèle d’emploi du temps | `uuid`, nom, jours, heures, site, marge et statut. |
+| Rémunération | Employé, montant mensuel brut, devise, dates d’application, administrateur créateur. |
+| Estimation de paie | Mois, montant brut estimé, devise et état (`gross_only` ou `missing_compensation`); net non calculé. |
 
 Les collections paginées utilisent la forme :
 
@@ -284,6 +355,8 @@ Une mutation de ressource utilise généralement `{"data": {...}}`; une erreur d
 - Les recherches doivent être limitées à des longueurs raisonnables et les tris doivent utiliser des colonnes autorisées.
 - Les relations Eloquent nécessaires aux listes doivent être chargées à l’avance pour éviter le problème N+1.
 - Les dates et heures retournées doivent avoir un format documenté; les calculs de présence doivent respecter le fuseau du site.
+- Les exports Excel doivent prévenir l’injection de formules et contrôler les permissions avant de lire les données.
+- Les rémunérations et résultats de paie sont des données sensibles : accès minimal, traçabilité des lectures et modifications, chiffrement en transit et sauvegardes protégées.
 - Les migrations doivent pouvoir être exécutées sur une base vide et les contraintes doivent protéger l’intégrité référentielle.
 - Les logs doivent permettre de diagnostiquer une erreur par date, endpoint et identifiant de corrélation sans exposer de données sensibles.
 - Les environnements local, test et production doivent utiliser des secrets distincts et des configurations d’envoi de courriel explicites.
@@ -303,6 +376,10 @@ Une mutation de ressource utilise généralement `{"data": {...}}`; une erreur d
 11. Le rapport du jour est envoyé une seule fois à partir de 17:45, heure de Porto-Novo, aux administrateurs actifs.
 12. Les listes administratives retournent des métadonnées de pagination complètes et cohérentes; le frontend ne plante pas si une réponse est vide ou partielle.
 13. Les limites de débit renvoient HTTP 429 avec une réponse JSON.
+14. Les employés sont filtrables par département et les employés d’un département ne peuvent pas être perdus lors d’une désactivation ou suppression.
+15. L’application d’un modèle d’emploi du temps à un employé ou département met à jour les horaires actifs sans modifier les heures d’un horaire déjà référencé par des pointages.
+16. Une estimation de paie affiche le salaire mensuel brut et sa devise, ou signale le salaire manquant; le frontend ne présente pas de montant net fictif.
+17. Les exports Excel reprennent les filtres sélectionnés, exigent une session administrateur et n’exécutent pas les valeurs textuelles comme formules.
 
 ## 12. Vérification et qualité
 
@@ -341,6 +418,11 @@ Le déploiement doit prévoir :
 - Destinataires supplémentaires des rapports et format éventuel CSV/PDF.
 - Politique de sauvegarde, délai de reprise (RTO) et perte de données maximale (RPO).
 - Fuseau horaire applicable si des sites sont situés dans plusieurs régions.
+- Pays, régime légal, devise, fréquence de paie et règles de rémunération/majoration à appliquer.
+- Pauses rémunérées ou non, politique d’heures supplémentaires, retards, absences, retenues et primes.
+- Structure hiérarchique des départements et rôle des responsables de département.
+- Modèles d’emploi du temps nécessaires (cycles, pauses, jours fériés, horaires de nuit).
+- Formats Excel attendus, volumes d’export, durée de conservation et rôles autorisés pour les fichiers de paie.
 
 ---
 

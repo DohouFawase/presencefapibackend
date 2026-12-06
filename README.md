@@ -35,6 +35,33 @@ JSON sur `/docs/api.json`. La documentation est limitée à l’environnement lo
 par défaut. Le titre est « API de gestion des présences » et sa version peut
 être définie avec `API_VERSION` (valeur par défaut : `1.0.0`).
 
+### Départements, modèles d’horaires, paie estimative et Excel
+
+Les migrations de ces modules doivent être appliquées avant de les utiliser :
+
+```bash
+php artisan migrate
+```
+
+L’administration peut gérer les départements (`/api/v1/admin/departments`),
+les modèles d’horaires (`/api/v1/admin/schedule-templates`) et les appliquer à
+un employé ou à un département. Les employés peuvent être affectés à un
+département lors de leur création ou modification; les filtres employés et
+rapports acceptent `department_id`.
+
+La paie actuellement fournie est une estimation mensuelle **brute fixe** :
+enregistrez le montant, la devise et sa date d’effet dans
+`/api/v1/admin/users/{user}/compensation`, puis demandez
+`/api/v1/admin/payroll/estimate?month=YYYY-MM`. Les retenues, cotisations,
+heures supplémentaires et le net à payer ne sont pas calculés.
+
+Les rapports de présence et l’estimation de paie disposent d’un export XLSX
+administrateur. Le backend utilise PHP `ZipArchive`; l’extension `zip` doit être
+activée sur l’environnement serveur.
+
+Le cahier des charges détaillé est disponible dans
+[docs/cahier-des-charges-backend.md](docs/cahier-des-charges-backend.md).
+
 Le guide détaillé de connexion du frontend, avec les flux JWT, QR/borne,
 payloads, réponses et erreurs, se trouve dans
 [docs/FRONTEND_INTEGRATION.md](docs/FRONTEND_INTEGRATION.md).

@@ -7,18 +7,23 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreEmployeeRequest;
 use App\Http\Requests\Admin\UpdateEmployeeRequest;
 use App\Http\Resources\V1\UserResource;
+use App\Models\Department;
 use App\Models\User;
 use App\Models\WorkSite;
 use App\Repositories\Contracts\Attendance\AttendanceBadgeRepositoryInterface;
 use App\Repositories\Contracts\User\UserRepositoryInterface;
 use App\Repositories\Contracts\WorkSchedule\WorkScheduleRepositoryInterface;
 use App\Services\Attendance\AttendanceBadgeEmailService;
+use App\Services\Hr\HrAuditLogger;
+use App\Services\Hr\EmployeeLifecycleDefaults;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Throwable;
 
 class AdminUserController extends Controller
@@ -30,14 +35,57 @@ class AdminUserController extends Controller
         private readonly AttendanceBadgeEmailService $badgeEmail,
     ) {}
 
-    public function index(\Illuminate\Http\Request $request): AnonymousResourceCollection
+    public function setRole(Request $request, User $user, HrAuditLogger $audit): JsonResponse
+    {
+        if ($user->role === 'admin') {
+            return response()->json(['message' => 'Le rôle d’un administrateur ne peut pas être modifié ici.'], 422);
+        }
+
+        $data = $request->validate([
+            'role' => ['required', Rule::in(['employee', 'hr'])],
+            'department_id' => ['required', 'uuid', 'exists:departments,uuid,is_active,1'],
+        ]);
+
+        if ($data['role'] === 'hr') {
+            $departmentName = Str::lower(Str::ascii(Department::query()->whereKey($data['department_id'])->value('name') ?? ''));
+            abort_unless(
+                $departmentName === 'rh'
+                    || str_starts_with($departmentName, 'ressources humaines')
+                    || str_starts_with($departmentName, 'human resources'),
+                422,
+                'Affectez d’abord cette personne au département Ressources humaines.',
+            );
+        }
+
+        $before = ['role' => $user->role, 'department_id' => $user->department_id];
+        $user->forceFill([
+            'role' => $data['role'],
+            'department_id' => $data['department_id'],
+        ])->save();
+        $audit->record($request->user(), 'employee_role_updated', 'employee', $user->uuid, $user, $before, ['role' => $user->role, 'department_id' => $user->department_id]);
+
+        return UserResource::make($user->refresh()->load('department:uuid,name'))->response();
+    }
+
+    public function index(Request $request): AnonymousResourceCollection
     {
         $filters = $request->validate([
             'search' => ['sometimes', 'nullable', 'string', 'max:255'],
             'status' => ['sometimes', 'in:active,inactive'],
+            'department_id' => ['sometimes', 'uuid', 'exists:departments,uuid'],
         ]);
 
         return UserResource::collection($this->users->paginateEmployees($filters));
+    }
+
+    public function hrUsers(): AnonymousResourceCollection
+    {
+        return UserResource::collection(User::query()
+            ->with('department:uuid,name')
+            ->where('role', 'hr')
+            ->orderBy('name')
+            ->orderBy('last_name')
+            ->paginate(20));
     }
 
     public function show(User $user): JsonResponse
@@ -46,10 +94,10 @@ class AdminUserController extends Controller
             return response()->json(['message' => 'Seuls les employés peuvent être consultés ici.'], 404);
         }
 
-        return UserResource::make($user)->response();
+        return UserResource::make($user->load('department:uuid,name'))->response();
     }
 
-    public function store(StoreEmployeeRequest $request): JsonResponse
+    public function store(StoreEmployeeRequest $request, HrAuditLogger $audit, EmployeeLifecycleDefaults $lifecycleDefaults): JsonResponse
     {
         if (! $this->badgeEmail->isConfigured()) {
             return response()->json([
@@ -86,7 +134,7 @@ class AdminUserController extends Controller
         $photoPath = null;
 
         try {
-            [$user, $badgeToken] = DB::transaction(function () use ($employeeData, $initialPassword, $workSiteId, $weekdays, $photo, &$photoPath): array {
+            [$user, $badgeToken] = DB::transaction(function () use ($employeeData, $initialPassword, $workSiteId, $weekdays, $photo, &$photoPath, $request, $lifecycleDefaults): array {
                 if ($photo) {
                     $photoPath = $photo->store(
                         'employee-photos',
@@ -104,6 +152,7 @@ class AdminUserController extends Controller
                 if ($workSiteId) {
                     $this->workSchedules->assignWeekdays($user->uuid, $workSiteId, $weekdays);
                 }
+                $lifecycleDefaults->createFor($user->uuid, $request->user()->uuid);
                 $badgeToken = $this->badges->issueFor($user);
                 $this->badgeEmail->send($user, $badgeToken, $initialPassword);
 
@@ -127,6 +176,14 @@ class AdminUserController extends Controller
             ], 503);
         }
 
+        $audit->record($request->user(), 'employee_created', 'employee', $user->uuid, $user, null, [
+            'name' => $user->name,
+            'last_name' => $user->last_name,
+            'job_title' => $user->job_title,
+            'hired_at' => $user->hired_at?->toDateString(),
+            'department_id' => $user->department_id,
+        ]);
+
         return UserResource::make($user)
             ->additional([
                 'message' => 'Le compte, la carte QR et le mot de passe initial ont été envoyés par e-mail.',
@@ -136,13 +193,24 @@ class AdminUserController extends Controller
             ->setStatusCode(201);
     }
 
-    public function update(UpdateEmployeeRequest $request, User $user): JsonResponse
+    public function update(UpdateEmployeeRequest $request, User $user, HrAuditLogger $audit): JsonResponse
     {
         if ($user->role !== 'employee') {
             return response()->json(['message' => 'Seuls les employés peuvent être modifiés ici.'], 404);
         }
 
         $changes = $request->validated();
+        $before = collect($changes)->keys()->filter(fn (string $key) => in_array($key, ['name', 'last_name', 'job_title', 'hired_at', 'email', 'phone', 'address', 'birth_date', 'department_id'], true))
+            ->mapWithKeys(fn (string $key) => [$key => $user->getAttribute($key) instanceof \DateTimeInterface ? $user->getAttribute($key)->format('Y-m-d') : $user->getAttribute($key)])
+            ->all();
+        if (isset($changes['department_id'])
+            && $changes['department_id'] !== $user->department_id
+            && ! Department::query()->whereKey($changes['department_id'])->where('is_active', true)->exists()) {
+            return response()->json([
+                'message' => 'Un nouvel employé ne peut être rattaché qu’à un département actif.',
+                'errors' => ['department_id' => ['Sélectionnez un département actif.']],
+            ], 422);
+        }
         $photo = $request->file('photo');
         unset($changes['photo']);
         $oldPhotoPath = $user->photo_path;
@@ -163,6 +231,10 @@ class AdminUserController extends Controller
 
         try {
             $user = $this->users->updateEmployee($user, $changes);
+            $after = collect(array_keys($before))->mapWithKeys(fn (string $key) => [$key => $user->getAttribute($key) instanceof \DateTimeInterface ? $user->getAttribute($key)->format('Y-m-d') : $user->getAttribute($key)])->all();
+            if ($before !== $after) {
+                $audit->record($request->user(), 'employee_profile_updated', 'employee', $user->uuid, $user, $before, $after);
+            }
         } catch (Throwable $exception) {
             if ($newPhotoPath) {
                 Storage::disk(config('filesystems.employee_photos_disk', 'local'))->delete($newPhotoPath);
@@ -178,7 +250,7 @@ class AdminUserController extends Controller
         return UserResource::make($user)->response();
     }
 
-    public function destroy(User $user): JsonResponse
+    public function destroy(Request $request, User $user, HrAuditLogger $audit): JsonResponse
     {
         if ($user->role !== 'employee') {
             return response()->json(['message' => 'Seuls les employés peuvent être désactivés ici.'], 404);
@@ -190,15 +262,23 @@ class AdminUserController extends Controller
             ], 409);
         }
 
+        $audit->record($request->user(), 'employee_deactivated', 'employee', $user->uuid, $user, ['is_active' => true], ['is_active' => false]);
+
         return response()->json(['message' => 'Employé désactivé; son historique est conservé.']);
     }
 
-    public function activate(User $user): JsonResponse
+    public function activate(Request $request, User $user, HrAuditLogger $audit): JsonResponse
     {
         if ($user->role !== 'employee') {
             return response()->json(['message' => 'Seuls les employés peuvent être réactivés ici.'], 404);
         }
 
-        return UserResource::make($this->users->activateEmployee($user))->response();
+        $wasActive = $user->is_active;
+        $employee = $this->users->activateEmployee($user);
+        if (! $wasActive) {
+            $audit->record($request->user(), 'employee_activated', 'employee', $employee->uuid, $employee, ['is_active' => false], ['is_active' => true]);
+        }
+
+        return UserResource::make($employee)->response();
     }
 }

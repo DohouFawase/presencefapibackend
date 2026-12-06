@@ -2,14 +2,20 @@
 
 use App\Http\Controllers\V1\AdminUserController;
 use App\Http\Controllers\V1\AttendanceBadgeController;
-use App\Http\Controllers\V1\EmployeeWorkspaceController;
 use App\Http\Controllers\V1\AttendanceController;
 use App\Http\Controllers\V1\AttendanceKioskController;
 use App\Http\Controllers\V1\AttendanceReportController;
+use App\Http\Controllers\V1\DepartmentController;
+use App\Http\Controllers\V1\EmployeeWorkspaceController;
+use App\Http\Controllers\V1\EmployeeLifecycleTaskController;
+use App\Http\Controllers\V1\HrAuditController;
+use App\Http\Controllers\V1\HrCalendarController;
 use App\Http\Controllers\V1\LeaveRequestController;
-use App\Http\Controllers\V1\WorkScheduleController;
-use App\Http\Controllers\V1\WorkSiteController;
+use App\Http\Controllers\V1\PayrollController;
 use App\Http\Controllers\V1\UserPhotoController;
+use App\Http\Controllers\V1\WorkScheduleController;
+use App\Http\Controllers\V1\WorkScheduleTemplateController;
+use App\Http\Controllers\V1\WorkSiteController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->middleware(['auth:api', 'active'])->group(function () {
@@ -19,8 +25,19 @@ Route::prefix('v1')->middleware(['auth:api', 'active'])->group(function () {
     Route::post('/leave-requests', [LeaveRequestController::class, 'store']);
 
     Route::middleware('admin')->group(function () {
+        Route::get('/admin/hr-users', [AdminUserController::class, 'hrUsers']);
+        Route::get('/admin/hr-audit-logs', [HrAuditController::class, 'index']);
+        Route::get('/admin/hr-calendar', HrCalendarController::class);
+        Route::get('/admin/users/{user}/lifecycle-tasks', [EmployeeLifecycleTaskController::class, 'index']);
+        Route::post('/admin/users/{user}/lifecycle-tasks', [EmployeeLifecycleTaskController::class, 'store']);
+        Route::patch('/admin/lifecycle-tasks/{task}', [EmployeeLifecycleTaskController::class, 'update']);
+        Route::delete('/admin/lifecycle-tasks/{task}', [EmployeeLifecycleTaskController::class, 'destroy']);
+        Route::patch('/admin/users/{user}/role', [AdminUserController::class, 'setRole']);
+        Route::apiResource('/admin/departments', DepartmentController::class);
         Route::get('/admin/work-schedule-plans', [WorkScheduleController::class, 'plans']);
         Route::put('/admin/users/{user}/work-schedule-plan', [WorkScheduleController::class, 'updatePlan']);
+        Route::post('/admin/schedule-templates/{scheduleTemplate}/apply', [WorkScheduleTemplateController::class, 'apply']);
+        Route::apiResource('/admin/schedule-templates', WorkScheduleTemplateController::class);
         Route::get('/admin/assigned-tasks', [EmployeeWorkspaceController::class, 'adminTasks']);
         Route::post('/admin/assigned-tasks', [EmployeeWorkspaceController::class, 'assignTask']);
         Route::post('/admin/employee-messages', [EmployeeWorkspaceController::class, 'sendMessage']);
@@ -34,6 +51,11 @@ Route::prefix('v1')->middleware(['auth:api', 'active'])->group(function () {
         Route::get('/admin/leave-requests', [LeaveRequestController::class, 'adminIndex']);
         Route::patch('/admin/leave-requests/{leaveRequest}', [LeaveRequestController::class, 'review']);
         Route::get('/admin/reports/attendance', AttendanceReportController::class);
+        Route::get('/admin/reports/attendance/export', [AttendanceReportController::class, 'export']);
+        Route::get('/admin/payroll/estimate', [PayrollController::class, 'estimate']);
+        Route::get('/admin/payroll/estimate/export', [PayrollController::class, 'exportEstimate']);
+        Route::get('/admin/users/{user}/compensation', [PayrollController::class, 'compensationHistory']);
+        Route::post('/admin/users/{user}/compensation', [PayrollController::class, 'setCompensation']);
         Route::get('/admin/reports/filters', [AttendanceReportController::class, 'filters']);
         Route::post('/admin/users/{user}/attendance-badge', [AttendanceBadgeController::class, 'issue']);
         Route::delete('/admin/users/{user}/attendance-badge', [AttendanceBadgeController::class, 'revoke']);
@@ -41,5 +63,33 @@ Route::prefix('v1')->middleware(['auth:api', 'active'])->group(function () {
         Route::delete('/admin/work-sites/{workSite}/attendance-kiosk', [AttendanceKioskController::class, 'revoke']);
         Route::apiResource('/admin/work-sites', WorkSiteController::class);
         Route::apiResource('/admin/work-schedules', WorkScheduleController::class);
+    });
+
+    Route::middleware('hr')->group(function () {
+        Route::get('/hr/hr-audit-logs', [HrAuditController::class, 'index']);
+        Route::get('/hr/hr-calendar', HrCalendarController::class);
+        Route::get('/hr/users/{user}/lifecycle-tasks', [EmployeeLifecycleTaskController::class, 'index']);
+        Route::post('/hr/users/{user}/lifecycle-tasks', [EmployeeLifecycleTaskController::class, 'store']);
+        Route::patch('/hr/lifecycle-tasks/{task}', [EmployeeLifecycleTaskController::class, 'update']);
+        Route::delete('/hr/lifecycle-tasks/{task}', [EmployeeLifecycleTaskController::class, 'destroy']);
+        Route::apiResource('/hr/departments', DepartmentController::class);
+        Route::get('/hr/work-schedule-plans', [WorkScheduleController::class, 'plans']);
+        Route::put('/hr/users/{user}/work-schedule-plan', [WorkScheduleController::class, 'updatePlan']);
+        Route::post('/hr/schedule-templates/{scheduleTemplate}/apply', [WorkScheduleTemplateController::class, 'apply']);
+        Route::apiResource('/hr/schedule-templates', WorkScheduleTemplateController::class);
+        Route::get('/hr/users', [AdminUserController::class, 'index']);
+        Route::get('/hr/users/{user}', [AdminUserController::class, 'show']);
+        Route::post('/hr/users', [AdminUserController::class, 'store']);
+        Route::patch('/hr/users/{user}', [AdminUserController::class, 'update']);
+        Route::delete('/hr/users/{user}', [AdminUserController::class, 'destroy']);
+        Route::patch('/hr/users/{user}/activate', [AdminUserController::class, 'activate']);
+        Route::get('/hr/leave-requests', [LeaveRequestController::class, 'adminIndex']);
+        Route::patch('/hr/leave-requests/{leaveRequest}', [LeaveRequestController::class, 'review']);
+        Route::get('/hr/payroll/estimate', [PayrollController::class, 'estimate']);
+        Route::get('/hr/payroll/estimate/export', [PayrollController::class, 'exportEstimate']);
+        Route::get('/hr/users/{user}/compensation', [PayrollController::class, 'compensationHistory']);
+        Route::post('/hr/users/{user}/compensation', [PayrollController::class, 'setCompensation']);
+        Route::get('/hr/work-sites', [WorkSiteController::class, 'index']);
+        Route::apiResource('/hr/work-schedules', WorkScheduleController::class);
     });
 });

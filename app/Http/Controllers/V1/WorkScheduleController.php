@@ -6,8 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\V1\WorkScheduleResource;
 use App\Models\User;
 use App\Models\WorkSchedule;
-use App\Models\WorkSite;
 use App\Repositories\Contracts\WorkSchedule\WorkScheduleRepositoryInterface;
+use App\Services\Hr\HrAuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -100,7 +100,7 @@ class WorkScheduleController extends Controller
         ]);
     }
 
-    public function updatePlan(Request $request, User $user): JsonResponse
+    public function updatePlan(Request $request, User $user, HrAuditLogger $audit): JsonResponse
     {
         abort_unless($user->role === 'employee' && $user->is_active, 404);
 
@@ -113,6 +113,7 @@ class WorkScheduleController extends Controller
             'grace_period_minutes' => ['required', 'integer', 'between:0,180'],
         ]);
         $selectedDays = array_map('intval', $data['weekdays']);
+        $before = $user->workSchedules()->where('is_active', true)->orderBy('weekday')->get(['weekday', 'work_site_id', 'start_time', 'end_time', 'grace_period_minutes'])->toArray();
 
         DB::transaction(function () use ($user, $data, $selectedDays): void {
             foreach (range(1, 5) as $weekday) {
@@ -129,6 +130,7 @@ class WorkScheduleController extends Controller
                     ->where('user_id', $user->uuid)
                     ->where('weekday', $weekday)
                     ->where('work_site_id', $data['work_site_id'])
+                    ->whereDoesntHave('attendances')
                     ->first();
 
                 if ($schedule) {
@@ -158,6 +160,11 @@ class WorkScheduleController extends Controller
             }
         });
 
+        $after = $user->workSchedules()->where('is_active', true)->orderBy('weekday')->get(['weekday', 'work_site_id', 'start_time', 'end_time', 'grace_period_minutes'])->toArray();
+        if ($before !== $after) {
+            $audit->record($request->user(), 'work_schedule_plan_updated', 'work_schedule_plan', $user->uuid, $user, ['schedules' => $before], ['schedules' => $after]);
+        }
+
         return response()->json([
             'message' => 'Les jours de travail ont été mis à jour.',
         ]);
@@ -174,13 +181,14 @@ class WorkScheduleController extends Controller
         );
     }
 
-    public function store(Request $request)
+    public function store(Request $request, HrAuditLogger $audit)
     {
         $data = $request->validate($this->rules());
         $data['start_time'] = $data['start_time'] ?? self::START_TIME;
         $data['end_time'] = $data['end_time'] ?? self::END_TIME;
         $data['grace_period_minutes'] = $data['grace_period_minutes'] ?? self::GRACE_PERIOD_MINUTES;
         $schedule = $this->workSchedules->create($data);
+        $audit->record($request->user(), 'work_schedule_created', 'work_schedule', $schedule->uuid, $schedule->user, null, $schedule->only(['weekday', 'work_site_id', 'start_time', 'end_time', 'grace_period_minutes']));
 
         return WorkScheduleResource::make($schedule)->response()->setStatusCode(201);
     }
@@ -190,7 +198,7 @@ class WorkScheduleController extends Controller
         return WorkScheduleResource::make($this->workSchedules->show($workSchedule))->response();
     }
 
-    public function update(Request $request, WorkSchedule $workSchedule)
+    public function update(Request $request, WorkSchedule $workSchedule, HrAuditLogger $audit)
     {
         $data = $request->validate($this->rules(true));
         abort_if(
@@ -198,18 +206,34 @@ class WorkScheduleController extends Controller
             422,
             'Les horaires sont limités du lundi au vendredi.',
         );
+        if ($workSchedule->attendances()->exists() && array_intersect(
+            ['user_id', 'work_site_id', 'weekday', 'start_time', 'end_time', 'grace_period_minutes'],
+            array_keys($data),
+        )) {
+            return response()->json([
+                'message' => 'Cet horaire possède un historique de pointage. Créez un nouvel horaire pour conserver les anciens calculs.',
+            ], 409);
+        }
+        $before = $workSchedule->only(array_keys($data));
         $workSchedule = $this->workSchedules->update($workSchedule, $data);
+        $after = $workSchedule->only(array_keys($data));
+        if ($before !== $after) {
+            $audit->record($request->user(), 'work_schedule_updated', 'work_schedule', $workSchedule->uuid, $workSchedule->user, $before, $after);
+        }
 
         return WorkScheduleResource::make($workSchedule)->response();
     }
 
-    public function destroy(WorkSchedule $workSchedule): JsonResponse
+    public function destroy(Request $request, WorkSchedule $workSchedule, HrAuditLogger $audit): JsonResponse
     {
+        $before = $workSchedule->only(['weekday', 'work_site_id', 'start_time', 'end_time', 'grace_period_minutes']);
         if (! $this->workSchedules->delete($workSchedule)) {
             return response()->json([
                 'message' => 'Cet horaire ne peut pas être supprimé car il possède des pointages.',
             ], 409);
         }
+
+        $audit->record($request->user(), 'work_schedule_deleted', 'work_schedule', $workSchedule->uuid, $workSchedule->user, $before);
 
         return response()->json(status: 204);
     }

@@ -8,12 +8,13 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use PHPOpenSourceSaver\JWTAuth\Contracts\JWTSubject;
 
-#[Fillable(['name', 'last_name', 'email', 'phone', 'address', 'birth_date', 'photo_path', 'password', 'role'])]
+#[Fillable(['name', 'last_name', 'job_title', 'hired_at', 'email', 'phone', 'address', 'birth_date', 'photo_path', 'password', 'role', 'department_id'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable implements JWTSubject
 {
@@ -41,6 +42,7 @@ class User extends Authenticatable implements JWTSubject
             'email_verified_at' => 'datetime',
             'last_login_at' => 'datetime',
             'birth_date' => 'date',
+            'hired_at' => 'date',
             'password' => 'hashed',
             'is_active' => 'boolean',
         ];
@@ -59,6 +61,11 @@ class User extends Authenticatable implements JWTSubject
     public function workSchedules(): HasMany
     {
         return $this->hasMany(WorkSchedule::class, 'user_id', 'uuid');
+    }
+
+    public function department(): BelongsTo
+    {
+        return $this->belongsTo(Department::class, 'department_id', 'uuid');
     }
 
     public function attendances(): HasMany
@@ -86,8 +93,28 @@ class User extends Authenticatable implements JWTSubject
         return $this->hasMany(EmployeeMessage::class, 'employee_id', 'uuid');
     }
 
+    public function compensations(): HasMany
+    {
+        return $this->hasMany(EmployeeCompensation::class, 'employee_id', 'uuid');
+    }
+
+    public function lifecycleTasks(): HasMany
+    {
+        return $this->hasMany(EmployeeLifecycleTask::class, 'employee_id', 'uuid');
+    }
+
+    public function hrAuditEntries(): HasMany
+    {
+        return $this->hasMany(HrAuditLog::class, 'employee_id', 'uuid');
+    }
+
     public function isAdmin(): bool
     {
         return $this->role === 'admin';
+    }
+
+    public function isHr(): bool
+    {
+        return $this->role === 'hr';
     }
 }
