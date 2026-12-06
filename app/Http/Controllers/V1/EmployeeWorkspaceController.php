@@ -11,6 +11,60 @@ use Illuminate\Http\Request;
 
 class EmployeeWorkspaceController extends Controller
 {
+    public function mySkills(Request $request): JsonResponse
+    {
+        return response()->json(['data' => $request->user()->skills ?? []]);
+    }
+
+    public function updateMySkills(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'skills' => ['required', 'array', 'max:30'],
+            'skills.*' => ['required', 'string', 'min:1', 'max:60'],
+        ]);
+        $skills = collect($data['skills'])->map(fn ($skill) => trim($skill))
+            ->filter()->unique(fn ($skill) => mb_strtolower($skill))->values()->all();
+        $request->user()->update(['skills' => $skills]);
+
+        return response()->json(['data' => $skills]);
+    }
+
+    public function missionSuggestions(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'skills' => ['sometimes', 'array', 'max:20'],
+            'skills.*' => ['required', 'string', 'max:60'],
+            'date' => ['sometimes', 'date'],
+        ]);
+        $requiredSkills = collect($data['skills'] ?? [])->map(fn ($skill) => mb_strtolower(trim($skill)))->filter()->unique()->values();
+        $missionDate = $data['date'] ?? today()->toDateString();
+        $employees = User::query()->where('role', 'employee')->where('is_active', true)
+            ->withCount(['assignedTasks as open_missions_count' => fn ($query) => $query->whereNull('completed_at')])
+            ->withExists(['leaveRequests as on_leave' => fn ($query) => $query->where('status', 'approved')->whereDate('start_date', '<=', $missionDate)->whereDate('end_date', '>=', $missionDate)])
+            ->get(['uuid', 'name', 'last_name', 'job_title', 'skills']);
+
+        $suggestions = $employees->map(function (User $employee) use ($requiredSkills): array {
+            $skills = collect($employee->skills ?? []);
+            $normalized = $skills->map(fn ($skill) => mb_strtolower(trim($skill)));
+            $matches = $requiredSkills->intersect($normalized)->values();
+            $score = $requiredSkills->isEmpty() ? 0 : (int) round($matches->count() / $requiredSkills->count() * 100);
+
+            return [
+                'uuid' => $employee->uuid,
+                'name' => $employee->name,
+                'last_name' => $employee->last_name,
+                'job_title' => $employee->job_title,
+                'skills' => $skills->values(),
+                'matching_skills' => $skills->filter(fn ($skill) => $matches->contains(mb_strtolower(trim($skill))))->values(),
+                'match_score' => $score,
+                'open_missions_count' => (int) $employee->open_missions_count,
+                'on_leave' => (bool) $employee->on_leave,
+            ];
+        })->sort(fn ($a, $b) => ($a['on_leave'] <=> $b['on_leave']) ?: (($b['match_score'] <=> $a['match_score']) ?: ($a['open_missions_count'] <=> $b['open_missions_count'])))->values();
+
+        return response()->json(['data' => $suggestions]);
+    }
+
     public function adminTasks(Request $request)
     {
         $filters = $request->validate([
