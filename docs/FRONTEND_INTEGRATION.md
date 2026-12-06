@@ -1,518 +1,238 @@
-# Guide d’intégration frontend — API de présence
+# Guide d’intégration frontend — API Gestion de présence
 
-Ce guide décrit les routes et le comportement de l’API Laravel actuellement
-disponible. Le backend ne contient pas l’application web/mobile ni le lecteur
-QR : le frontend doit appeler les routes ci-dessous et afficher les réponses.
+Ce document décrit comment le frontend `presenceapp` échange avec l’API Laravel de `backapi`. Les routes métier sont sous `/api/v1`; les routes d’authentification sont sous `/api`. Le backend reste la source de vérité pour les rôles, horaires, pointages, demandes RH et paiements.
 
-## 1. Environnements et accès
+## 1. Environnements et requêtes
 
-La base des routes API est `/api`.
-
-| Environnement | Base URL exemple |
-| --- | --- |
-| Backend local | `http://127.0.0.1:8000/api` |
+| Environnement | Base de l’API |
+|---|---|
+| Développement local | `http://127.0.0.1:8000/api` |
 | Production | `https://<domaine-api>/api` |
 
-La valeur de production doit utiliser HTTPS. Dans le frontend, gardez la base
-URL dans une variable d’environnement (par exemple `VITE_API_BASE_URL`), pas
-répétée dans les composants.
+Configurez l’URL dans l’environnement du serveur frontend (`API_BASE_URL`). Toutes les requêtes JSON envoient `Accept: application/json`; les mutations JSON envoient aussi `Content-Type: application/json`. Les photos et fichiers utilisent `multipart/form-data`.
 
-Pour les appels JSON, envoyez :
+Le frontend Next transmet les appels via ses routes serveur. Le JWT est conservé dans un cookie `HttpOnly`; ne le placez ni dans `localStorage`, ni dans Redux, ni dans une URL. Pour les autres clients, utilisez l’en-tête suivant après connexion :
 
 ```http
-Accept: application/json
+Authorization: Bearer <access_token>
+```
+
+Les requêtes métier authentifiées exigent un compte actif. Une réponse `401` signifie que la session est absente ou invalide; `403` indique un compte inactif ou un rôle insuffisant. Les erreurs de validation retournent généralement `422` avec `message` et `errors`.
+
+La documentation générée par Scramble est disponible sur `/docs/api` et `/docs/api.json` selon la configuration de l’environnement.
+
+## 2. Rôles et espaces
+
+| Rôle | Parcours principaux |
+|---|---|
+| `employee` | Profil, pointages, horaires, tâches et missions, congés, demandes RH, notifications et suivi des paiements. |
+| `hr` | Dossiers employés, départements, horaires, demandes RH, rémunérations, paie et parcours d’intégration/départ via les routes `/v1/hr/*`. |
+| `admin` | Administration générale et mêmes fonctions RH via les routes `/v1/admin/*`. |
+
+Le frontend peut adapter la navigation au rôle retourné par `/me`, mais il ne remplace jamais les contrôles d’accès backend. Les utilisateurs inactifs ne peuvent pas ouvrir de session.
+
+Dans les exemples suivants, `{role}` représente deux routes distinctes : remplacer par `admin` ou `hr` selon le compte connecté. Ce texte n’est pas un segment littéral de l’URL.
+
+## 3. Authentification, profil et préférences
+
+### Connexion
+
+```http
+POST /api/login
 Content-Type: application/json
 ```
 
-Les routes authentifiées nécessitent en plus :
-
-```http
-Authorization: Bearer <access_token>
-```
-
-La documentation interactive Scramble est disponible en local à
-`/docs/api`; le document OpenAPI est à `/docs/api.json`.
-
-## 2. Deux façons de pointer
-
-### Mode recommandé : badge QR et borne
-
-L’employé ne se connecte pas. Il présente son QR individuel à la borne. La
-borne envoie au backend le contenu du badge et sa clé secrète de site. Le
-backend identifie l’employé, vérifie que le site et l’horaire conviennent, puis
-enregistre l’arrivée ou le départ.
-
-La borne n’envoie pas de latitude/longitude : elle est liée à un site connu par
-le backend. Ce mécanisme évite de faire confiance à des coordonnées fournies
-par le téléphone d’un employé.
-
-### Mode téléphone avec JWT
-
-Les anciennes routes `/attendance/check-in` et `/attendance/check-out` restent
-disponibles. Elles exigent un JWT et des coordonnées GPS. Elles conviennent à
-un frontend où l’employé possède une session, mais ne sont pas nécessaires pour
-le parcours borne/QR.
-
-## 3. Parcours QR à implémenter
-
-### Étape A — L’administrateur se connecte
-
-`POST /login`
-
 ```json
-{
-  "email": "admin@example.com",
-  "password": "mot-de-passe"
-}
+{ "email": "employe@entreprise.example", "password": "mot-de-passe" }
 ```
 
-Réponse `200` :
+La réponse contient l’utilisateur, `access_token`, `token_type` et `expires_in`. Le frontend doit conserver le jeton côté serveur dans le cookie de session HttpOnly. Utilisez `POST /api/refresh` pour renouveler le jeton et `POST /api/logout` pour terminer la session.
 
-```json
-{
-  "message": "Connexion réussie",
-  "user": {
-    "uuid": "uuid-utilisateur",
-    "name": "Aminata",
-    "last_name": "Mensah",
-    "email": "admin@example.com",
-    "role": "admin",
-    "is_active": true,
-    "email_verified_at": null,
-    "last_login_at": "2026-12-03T11:00:00+00:00"
-  },
-  "access_token": "<jwt>",
-  "token_type": "bearer",
-  "expires_in": 3600
-}
-```
+### Routes du compte
 
-La durée exacte est celle renvoyée par `expires_in` (en secondes). Pour les
-routes admin, envoyer `Authorization: Bearer <access_token>`. Si le token est
-refusé, l’interface doit demander une nouvelle connexion.
+| Méthode | Route | Usage |
+|---|---|---|
+| `GET` | `/api/me` | Lire l’utilisateur courant et son rôle. |
+| `PATCH` | `/api/v1/account/profile` | Modifier les coordonnées du profil; accepte aussi une photo en multipart. |
+| `PATCH` | `/api/v1/account/password` | Changer le mot de passe avec `current_password`, `password`, `password_confirmation`. |
+| `GET` | `/api/v1/account/notification-preferences` | Charger les préférences. |
+| `PUT` | `/api/v1/account/notification-preferences` | Enregistrer les préférences de notifications. |
 
-### Étape B — L’administrateur crée l’employé
+Les préférences disponibles comprennent les absences, retards, congés, anniversaires, paie et demandes RH. Lors d’une mise à jour, envoyer les booléens requis par la validation API et préserver les préférences optionnelles déjà chargées.
 
-La création publique de compte est désactivée. L’admin doit d’abord créer chaque
-employé; le frontend ne doit pas proposer d’inscription libre.
+## 4. Création d’un employé et cycle d’intégration
 
-Lister les employés :
-
-```http
-GET /api/v1/admin/users
-Authorization: Bearer <access_token>
-```
-
-La réponse est paginée et contient les utilisateurs de rôle `employee`,
-actifs et inactifs. Chaque ressource indique son état avec `is_active`.
-
-Créer un employé :
-
-```http
-POST /api/v1/admin/users
-Authorization: Bearer <access_token>
-Content-Type: application/json
-```
+La création libre de compte n’est pas disponible. Un admin ou un RH crée un employé via `POST /api/v1/admin/users` ou `POST /api/v1/hr/users`. La requête attend notamment :
 
 ```json
 {
   "name": "Aminata",
   "last_name": "Mensah",
-  "email": "aminata@example.com"
+  "job_title": "Assistante",
+  "hired_at": "2026-12-01",
+  "email": "aminata@entreprise.example",
+  "phone": "+229 00 00 00 00",
+  "address": "Cotonou",
+  "birth_date": "1998-04-15",
+  "work_site_id": "uuid-du-site",
+  "department_id": "uuid-du-departement",
+  "workdays": [1, 2, 3, 4, 5]
 }
 ```
 
-Réponse `201` : une ressource utilisateur sous `data`, incluant son `uuid`,
-`role: "employee"` et `is_active: true`. Le serveur génère un mot de passe
-aléatoire qui n’est pas renvoyé : le pointage QR ne demande pas de connexion
-employé. Le frontend ne doit pas envoyer de champ `role`; le serveur refuse ce
-champ et fixe lui-même le rôle employé. En cas d’e-mail déjà utilisé ou
-d’entrée invalide, le serveur renvoie `422` avec les erreurs de validation.
+`department_id` est facultatif; `workdays` peut être omis (lundi à vendredi par défaut). La photo est facultative et s’envoie en multipart. Le serveur fixe le rôle à `employee`, génère le mot de passe initial et un badge QR, puis les transmet par courriel. Le backend exige un SMTP configuré pour créer le compte; une erreur de livraison doit être présentée comme un échec, sans prétendre que le dossier est prêt.
 
-Utiliser le `uuid` reçu pour émettre le badge à l’étape suivante.
+À la création, les listes **Arrivée** et **Départ** sont initialisées avec des étapes standard :
 
-Modifier les champs du profil :
+- Arrivée : signer les documents d’embauche, créer les accès professionnels, présenter les règles, prévoir la formation initiale.
+- Départ : récupérer le matériel, désactiver les accès professionnels, transmettre les dossiers, finaliser les documents de départ.
 
-```http
-PATCH /api/v1/admin/users/{user_uuid}
-Authorization: Bearer <access_token>
-Content-Type: application/json
-```
+Le RH ou l’admin suit ces listes depuis le dossier employé. Il peut ajouter une étape, la marquer terminée, la rouvrir ou la supprimer. Une étape terminée expose `completed_at`, `completed_by` et, si chargé, `completed_by_name`. Les modifications sont inscrites à l’historique RH.
 
-Le corps peut contenir un ou plusieurs champs parmi `name`, `last_name` et
-`email`. L’e-mail doit rester unique. Si l’e-mail change, `email_verified_at`
-est remis à `null`. Le rôle ne peut pas être modifié via cette route.
+Routes disponibles pour chaque rôle (remplacer le préfixe par `admin` ou `hr`) :
 
-Désactiver un employé sans supprimer son historique :
+| Méthode | Route | Corps / action |
+|---|---|---|
+| `GET` | `/api/v1/{role}/users/{user}/lifecycle-tasks` | Charger les listes des deux phases. |
+| `POST` | `/api/v1/{role}/users/{user}/lifecycle-tasks` | Ajouter `{ "phase": "onboarding", "title": "Préparer le poste" }`. Phase : `onboarding` ou `offboarding`. |
+| `PATCH` | `/api/v1/{role}/lifecycle-tasks/{task}` | Définir `{ "completed": true }` ou `false`. |
+| `DELETE` | `/api/v1/{role}/lifecycle-tasks/{task}` | Supprimer l’étape. |
 
-```http
-DELETE /api/v1/admin/users/{user_uuid}
-Authorization: Bearer <access_token>
-```
+Une démission approuvée n’entraîne pas la désactivation automatique du compte. Afficher la décision et la date d’effet dans le suivi de la demande, puis laisser le RH organiser le départ avec la checklist. La désactivation du compte est une action distincte. Le système n’envoie pas encore de rappels de checklist et ne révoque pas les accès à des services externes.
 
-Le compte devient inactif (`is_active: false`), son badge est révoqué et les
-notifications d’absence cessent. Les horaires et les pointages sont conservés.
-Les sessions JWT existantes sont refusées tant que le compte est inactif. Si un
-pointage est encore ouvert, l’API répond `409`; l’employé doit d’abord pointer
-son départ.
+## 5. Badge QR et pointage sur borne
 
-Réactiver un employé :
+### Émission des secrets
+
+Lors de la création d’un employé, le backend envoie le badge QR et le mot de passe initial par courriel. La réponse de création inclut également `badge_qr_payload` pour permettre au frontend autorisé d’afficher et d’imprimer la carte une seule fois. Ne journalisez pas ce secret. Pour renouveler ou émettre un badge, seul l’admin dispose actuellement de la route :
 
 ```http
-PATCH /api/v1/admin/users/{user_uuid}/activate
-Authorization: Bearer <access_token>
+POST /api/v1/admin/users/{user}/attendance-badge
 ```
 
-La réponse contient une ressource utilisateur avec `is_active: true`. Les
-horaires restent en place, mais le badge ayant été révoqué n’est pas réactivé :
-émettre un nouveau badge QR avant son prochain pointage.
+La réponse affiche `badge_qr_payload` une seule fois. Convertissez la chaîne entière en QR imprimable et ne l’écrivez pas dans les logs. Une nouvelle émission invalide l’ancien badge.
 
-### Étape C — L’administrateur émet le badge de l’employé
+Émettre une clé de borne pour le site :
 
 ```http
-POST /api/v1/admin/users/{user_uuid}/attendance-badge
-Authorization: Bearer <access_token>
+POST /api/v1/admin/work-sites/{workSite}/attendance-kiosk
 ```
 
-Aucun corps JSON n’est nécessaire. Réponse `201` :
+La clé `kiosk_token` est un secret distinct, affiché une seule fois. Conservez-la dans la configuration serveur de la borne; ne l’incluez jamais dans un bundle navigateur public ni dans le QR de l’employé. Le renouvellement remplace la clé précédente.
 
-```json
-{
-  "message": "Badge QR créé. Le code ne sera plus affiché après cette réponse.",
-  "badge_qr_payload": "<secret-hexadécimal-de-64-caractères>"
-}
-```
+### Arrivée et départ
 
-Le frontend admin doit convertir **la valeur entière** de `badge_qr_payload`
-en image QR, puis permettre de l’imprimer ou de la remettre à l’employé. Ce
-secret n’est volontairement pas récupérable ensuite : si le badge est perdu,
-réémettre un badge remplace immédiatement l’ancien. Seul un hash du secret est
-conservé en base.
-
-### Étape D — L’administrateur configure la borne du site
-
-```http
-POST /api/v1/admin/work-sites/{work_site_uuid}/attendance-kiosk
-Authorization: Bearer <access_token>
-```
-
-Aucun corps JSON n’est nécessaire. Réponse `201` :
-
-```json
-{
-  "message": "Clé de borne créée. Elle ne sera plus affichée après cette réponse.",
-  "kiosk_token": "<secret-hexadécimal-de-64-caractères>"
-}
-```
-
-Configurer cette clé sur la borne et la garder secrète. Elle n’est pas le QR
-de l’employé et ne doit pas être imprimée avec les badges. Une nouvelle
-émission remplace la clé précédente pour ce site.
-
-> **Important pour le frontend :** ne mettez pas `kiosk_token` dans un bundle
-> web public ni dans le QR de l’employé. Le frontend de borne doit être exécuté
-> sur un appareil contrôlé et conserver sa clé dans une configuration locale
-> protégée, ou passer par un backend de borne qui la garde côté serveur.
-
-### Étape E — Scanner le badge et pointer
-
-Après lecture du QR, le scanner obtient exactement la chaîne
-`badge_qr_payload`. Pour l’arrivée :
+Le lecteur transmet les deux secrets au backend :
 
 ```http
 POST /api/v1/attendance/qr/check-in
-Accept: application/json
 Content-Type: application/json
+Accept: application/json
 ```
 
 ```json
 {
-  "badge_token": "<contenu-lu-dans-le-QR-employe>",
-  "kiosk_token": "<clé-configurée-sur-la-borne>"
+  "badge_token": "<contenu-du-QR-employe>",
+  "kiosk_token": "<secret-de-la-borne>"
 }
 ```
 
-Cette route QR n’utilise pas d’en-tête JWT et n’accepte pas de coordonnées.
-Pour le départ, appeler `POST /api/v1/attendance/qr/check-out` avec le même
-format de corps.
+Utilisez le même corps pour `POST /api/v1/attendance/qr/check-out`. Ces routes ne prennent ni JWT ni coordonnées GPS. La borne détermine le site; le backend applique le planning et la fenêtre de grâce. Un pointage fait après l’heure de début et le délai de grâce est accepté comme présence et indiqué en retard. Avec l’horaire standard 08 h 30–18 h 00 et 15 minutes de grâce, une arrivée après 08 h 45 est tardive.
 
-Exemple de réponse d’arrivée `201` ou de départ `200` :
+Afficher un succès uniquement après la réponse positive de l’API. Un QR décodé par la caméra n’est pas encore un pointage confirmé.
 
-```json
-{
-  "data": {
-    "uuid": "uuid-pointage",
-    "user_id": "uuid-employe",
-    "work_site_id": "uuid-site",
-    "work_schedule_id": "uuid-horaire",
-    "attendance_date": "2026-12-03",
-    "checked_in_at": "2026-12-03T08:30:12+01:00",
-    "check_in_location": {
-      "latitude": 6.368758,
-      "longitude": 2.439743,
-      "distance_meters": 0
-    },
-    "checked_out_at": null,
-    "check_out_location": {
-      "latitude": null,
-      "longitude": null,
-      "distance_meters": null
-    },
-    "work_site": {
-      "uuid": "uuid-site",
-      "name": "Site principal",
-      "address": "Cotonou",
-      "latitude": 6.368758,
-      "longitude": 2.439743,
-      "radius_meters": 200,
-      "timezone": "Africa/Porto-Novo",
-      "is_active": true
-    },
-    "work_schedule": {
-      "uuid": "uuid-horaire",
-      "user_id": "uuid-employe",
-      "work_site_id": "uuid-site",
-      "weekday": 4,
-      "start_time": "08:30",
-      "end_time": "18:00",
-      "grace_period_minutes": 15,
-      "is_active": true
-    }
-  },
-  "message": "Pointage d’arrivée enregistré.",
-  "employee": {
-    "name": "Amadou",
-    "last_name": "Diallo"
-  }
-}
-```
-
-Les valeurs de l’exemple sont indicatives. L’API demeure la source de vérité :
-le frontend ne doit pas décider seul qu’un employé a pointé parce que le
-scanner a lu un QR. Afficher le succès seulement après une réponse réussie du
-serveur.
-
-### Étape F — Traiter les erreurs de pointage QR
-
-| HTTP | Signification / action frontend |
-| --- | --- |
-| `401` | Badge ou clé de borne inconnue/révoquée. Demander de vérifier le badge ou contacter l’administrateur. |
-| `409` | Arrivée déjà enregistrée ou encore ouverte. Afficher le message serveur; ne pas créer un deuxième pointage. |
-| `422` | Aucun horaire actif compatible, ou corps invalide. Afficher `message` et les erreurs de validation. |
-| `429` | Limite de requêtes atteinte (120/minute par borne/IP sur les routes QR). Réessayer après un court délai. |
-| `500` | Erreur serveur; ne pas afficher de succès et proposer une nouvelle tentative plus tard. |
-
-En cas de réponse `422` de validation, Laravel renvoie généralement :
-
-```json
-{
-  "message": "The given data was invalid.",
-  "errors": {
-    "badge_token": ["The badge token field is required."]
-  }
-}
-```
-
-Les messages peuvent être localisés ou évoluer; privilégier le code HTTP et
-les clés de `errors` plutôt qu’une comparaison exacte du texte.
-
-## 4. Authentification et routes utilisateur
-
-Le JWT sert à l’administration, à l’historique employé et aux notifications.
-Il n’est pas nécessaire au pointage par borne.
-
-| Méthode | Route | Authentification | Usage |
-| --- | --- | --- | --- |
-| `POST` | `/api/login` | Aucune | Connexion et récupération d’un JWT |
-| `POST` | `/api/refresh` | JWT | Remplacer le JWT avant son expiration |
-| `POST` | `/api/logout` | JWT | Invalider le JWT |
-| `GET` | `/api/me` | JWT | Lire le profil courant |
-| `POST` | `/api/forgot-password` | Aucune | Demander un lien de réinitialisation (`email`) |
-| `POST` | `/api/reset-password` | Aucune | Réinitialiser avec `token`, `email`, `password`, `password_confirmation` |
-| `GET` | `/api/email/verify/{id}/{hash}` | URL signée | Vérification via le lien envoyé par e-mail |
-| `POST` | `/api/email/verification-notification` | JWT | Renvoyer l’e-mail de vérification |
-
-Pour les appels authentifiés, ajouter le JWT à chaque requête. L’endpoint
-`GET /api/me` renvoie un objet `user`. Le profil contient `uuid`, `name`,
-`last_name`, `email`, `role`, `is_active`, `email_verified_at` et
-`last_login_at`. Un compte inactif ne peut plus se connecter; ses requêtes
-authentifiées reçoivent `403`.
-
-L’inscription publique `/api/register` n’est pas exposée. Un administrateur
-crée obligatoirement les employés avec `POST /api/v1/admin/users`; ne branchez
-pas d’écran d’inscription publique.
-
-## 5. Pointage depuis un téléphone avec GPS (option JWT)
-
-Les deux routes suivantes nécessitent un JWT d’employé et une position obtenue
-par les API de géolocalisation du navigateur ou du téléphone :
+### Pointage avec session et GPS (optionnel)
 
 ```http
 POST /api/v1/attendance/check-in
 POST /api/v1/attendance/check-out
 ```
 
-Corps commun :
+Corps : `{ "latitude": 6.368758, "longitude": 2.439743 }`. Ce mode requiert un JWT employé et la permission de géolocalisation. Le backend vérifie le site, le rayon et l’horaire. Ne déduisez pas l’acceptation du pointage côté client.
+
+## 6. Demandes RH et congés
+
+### Demandes RH
+
+L’employé peut déposer une demande via `POST /api/v1/employee/hr-requests` :
 
 ```json
 {
-  "latitude": 6.368758,
-  "longitude": 2.439743
+  "type": "salary_increase",
+  "reason": "Je souhaite discuter de ma rémunération au regard de mes responsabilités actuelles.",
+  "requested_effective_date": "2027-01-01",
+  "requested_monthly_amount": 250000
 }
 ```
 
-Le serveur compare les coordonnées au site assigné à l’horaire et refuse un
-pointage au-delà de `radius_meters` (200 mètres par défaut). Le serveur vérifie
-le jour de la semaine dans le fuseau horaire du site, que l’horaire soit actif,
-et qu’une arrivée n’ait pas déjà été enregistrée pour cet horaire/date.
-L’heure de départ ferme le pointage ouvert pour cet employé.
+Valeurs de `type` : `resignation`, `salary_increase`, `other`. Le motif doit compter au moins 20 caractères. Démission et augmentation exigent une date future; l’augmentation exige aussi un montant mensuel positif. L’employé consulte ses demandes avec `GET /api/v1/employee/hr-requests`.
 
-Réponses : arrivée `201`; départ `200`. Si la position est hors du périmètre,
-la réponse est `403` avec `code: "outside_work_site_geofence"` et les champs
-`distance_meters` et `allowed_radius_meters`. Le téléphone doit demander la
-permission de localisation et gérer le refus de permission avant l’appel.
-
-## 6. API d’administration
-
-Toutes ces routes exigent un JWT d’administrateur (`role: "admin"`).
-
-### Employés
-
-| Méthode | Route | Usage |
-| --- | --- | --- |
-| `GET` | `/api/v1/admin/users` | Lister les employés (20 par page) |
-| `POST` | `/api/v1/admin/users` | Créer un employé |
-| `PATCH` | `/api/v1/admin/users/{user}` | Modifier nom, prénom ou e-mail |
-| `DELETE` | `/api/v1/admin/users/{user}` | Désactiver et conserver l’historique |
-| `PATCH` | `/api/v1/admin/users/{user}/activate` | Réactiver un employé |
-
-`DELETE` ne supprime pas la ligne utilisateur. Il met `is_active` à `false` et
-révoque le badge. Si un pointage est ouvert, la réponse est `409` et rien n’est
-modifié. Les horaires et les pointages historiques sont conservés. Le
-planificateur ignore les employés inactifs pour les alertes d’absence. À la
-réactivation, les horaires conservés redeviennent utilisables, mais
-l’administrateur doit émettre un nouveau badge.
-
-### Sites
-
-| Méthode | Route |
-| --- | --- |
-| `GET` | `/api/v1/admin/work-sites` |
-| `POST` | `/api/v1/admin/work-sites` |
-| `GET` | `/api/v1/admin/work-sites/{work_site}` |
-| `PUT` / `PATCH` | `/api/v1/admin/work-sites/{work_site}` |
-| `DELETE` | `/api/v1/admin/work-sites/{work_site}` |
-
-Exemple de création :
-
-```json
-{
-  "name": "Site principal",
-  "address": "Cotonou",
-  "latitude": 6.368758,
-  "longitude": 2.439743,
-  "radius_meters": 200,
-  "timezone": "Africa/Porto-Novo",
-  "is_active": true
-}
-```
-
-`name`, `latitude`, `longitude` et `timezone` sont requis à la création. Le
-rayon doit être entre 1 et 10 000 mètres. Les modifications `PATCH` peuvent
-envoyer seulement les champs à changer. La suppression renvoie `409` si des
-horaires utilisent encore le site.
-
-### Horaires employés
-
-| Méthode | Route |
-| --- | --- |
-| `GET` | `/api/v1/admin/work-schedules` |
-| `POST` | `/api/v1/admin/work-schedules` |
-| `GET` | `/api/v1/admin/work-schedules/{work_schedule}` |
-| `PUT` / `PATCH` | `/api/v1/admin/work-schedules/{work_schedule}` |
-| `DELETE` | `/api/v1/admin/work-schedules/{work_schedule}` |
-
-Exemple de création :
-
-```json
-{
-  "user_id": "uuid-employe",
-  "work_site_id": "uuid-site",
-  "weekday": 4,
-  "start_time": "08:30",
-  "end_time": "18:00",
-  "grace_period_minutes": 15,
-  "is_active": true
-}
-```
-
-`weekday` suit la norme ISO : lundi `1`, mardi `2`, …, dimanche `7`.
-Les heures sont au format 24 heures `HH:mm`; l’heure de fin doit être après
-l’heure de début. Le délai de grâce est compris entre 0 et 180 minutes.
-La suppression renvoie `409` si l’horaire a déjà des pointages.
-
-### Consulter les pointages
+Admin et RH utilisent `GET /api/v1/{role}/hr-requests` (filtres `status`, `type`, `search`) puis examinent une demande :
 
 ```http
-GET /api/v1/admin/attendances?user_id=<uuid>&date=2026-12-03
-GET /api/v1/admin/attendances?from=2026-12-01&to=2026-12-31
+PATCH /api/v1/{role}/hr-requests/{request}/review
 ```
 
-Filtres possibles : `user_id`, `date`, `from`, `to`. Pour les employés
-authentifiés, `GET /api/v1/attendance` renvoie seulement leur propre historique.
-Les listes sont paginées; Laravel renvoie `data`, `links` et `meta`.
+Corps requis : `status` (`approved` ou `rejected`) et `review_response` (réponse motivée). Pour une augmentation approuvée, fournir également `approved_monthly_amount` et `approved_effective_date`. La date et le montant approuvés mettent à jour l’historique de rémunération. Une demande déjà examinée renvoie `409`. L’API notifie l’employé et inscrit la décision à l’historique RH.
 
-## 7. Notifications d’absence
+Les congés utilisent `GET/POST /api/v1/leave-requests` pour l’employé et `GET/PATCH /api/v1/{role}/leave-requests` pour leur examen.
 
-Les notifications exigent un JWT :
+## 7. Horaires, missions, tâches et sites
+
+- `GET /api/v1/work-schedules/mine` retourne le planning de l’employé courant.
+- Admin/RH gèrent les horaires sous `/api/v1/{role}/work-schedules` et les affectations via `/api/v1/{role}/work-schedule-plans` et `/api/v1/{role}/users/{user}/work-schedule-plan`.
+- Admin/RH gèrent des modèles sous `/api/v1/{role}/schedule-templates`; un modèle peut être appliqué à un employé ou à un département.
+- Les horaires initiaux sont 08 h 30–18 h 00 avec 15 minutes de grâce. Les jours de travail sont affectés par employé; ne supposez pas que chaque employé travaille cinq jours.
+- Les tâches quotidiennes de l’employé utilisent `/api/v1/daily-tasks`. Les missions attribuées sont sous `/api/v1/employee/assigned-tasks`; l’administration les attribue via `/api/v1/admin/assigned-tasks`. RH peut utiliser `/api/v1/hr/mission-suggestions` pour obtenir des suggestions.
+- Les messages privés sont envoyés par l’administration via `/api/v1/admin/employee-messages` et consultés sous `/api/v1/employee/messages`.
+- L’administration gère les sites sous `/api/v1/admin/work-sites`; RH dispose d’une consultation via `GET /api/v1/hr/work-sites`.
+
+Pour les listes paginées, conserver `meta` et `links`, et ne pas supposer qu’une liste ou ses métadonnées sont toujours présentes en cas d’erreur ou de réponse partielle.
+
+## 8. Rémunération et suivi des paiements
+
+La rémunération est un montant mensuel brut fixe avec devise et dates d’effet. Admin/RH consultent et modifient l’historique sous `/api/v1/{role}/users/{user}/compensation`. L’estimation mensuelle se lit sur `/api/v1/{role}/payroll/estimate?month=YYYY-MM`; il s’agit d’un brut, sans retenues, cotisations ni net calculé.
+
+Le suivi des paiements :
+
+- Admin/RH génèrent une période via `POST /api/v1/{role}/payroll/payments/generate` avec `month` (`YYYY-MM`) et `scheduled_on` (`YYYY-MM-DD`).
+- Les listes filtrées sont sous `GET /api/v1/{role}/payroll/payments?month=YYYY-MM`.
+- Une seconde personne valide via `PATCH /api/v1/{role}/payroll/payments/{payment}/approve`. La personne ayant généré le paiement ne peut pas le valider.
+- Un report utilise `PATCH /api/v1/{role}/payroll/payments/{payment}/delay` avec `expected_on`, `employee_message` et `internal_reason`. Le message est envoyé à l’employé; le motif interne reste réservé au RH et à l’admin.
+- Après le paiement réel effectué hors de l’application, un utilisateur autorisé confirme avec `PATCH /api/v1/{role}/payroll/payments/{payment}/paid`.
+- L’employé consulte ses paiements sur `GET /api/v1/employee/payroll/payments`.
+
+Ces endpoints suivent le paiement et ses approbations; ils ne déclenchent pas de virement bancaire.
+
+## 9. Notifications
 
 | Méthode | Route | Usage |
-| --- | --- | --- |
-| `GET` | `/api/v1/notifications` | Lister les notifications du compte courant |
-| `PATCH` | `/api/v1/notifications/{notificationId}/read` | Marquer une notification comme lue |
+|---|---|---|
+| `GET` | `/api/v1/notifications` | Lister les notifications du compte. |
+| `PATCH` | `/api/v1/notifications/{notificationId}/read` | Marquer une notification comme lue. |
 
-Une absence est signalée après l’heure de début de l’horaire plus
-`grace_period_minutes`. Le planificateur backend doit exécuter
-`attendance:notify-absences`. La notification d’absence a le type
-`employee_absence` et contient `employee_id`, `employee_name`, `work_site`,
-`attendance_date`, `notified_at` et `message`.
+Les notifications incluent notamment les absences, retards, congés, demandes RH, anniversaires et événements de paie. Elles sont persistées en base. Reverb peut diffuser les événements en temps réel sur le canal privé du compte; le frontend peut conserver une actualisation périodique comme secours. Les notifications natives FCM/APNs ne sont pas configurées.
 
-Le temps réel utilise Reverb et le canal privé
-`App.Models.User.{uuid}`; l’événement est `employee.absence.alert`. Le client
-doit être authentifié pour s’abonner au canal. Les notifications push natives
-FCM/APNs ne sont pas configurées.
+## 10. Réponses, erreurs et dates
 
-## 8. Format des réponses et erreurs
+- Ressource simple : généralement `{ "data": { ... } }`.
+- Collection : `{ "data": [...], "links": { ... }, "meta": { ... } }`.
+- Validation : `422`, avec `message` et parfois les champs sous `errors`.
+- Conflit métier (par exemple demande déjà examinée) : `409`.
+- Limitation de débit : `429`.
+- Les erreurs peuvent avoir des formes différentes; se baser d’abord sur le code HTTP et présenter `message` si disponible.
+- Les dates d’effet et dates calendaires sont des chaînes `YYYY-MM-DD`; les horodatages sont ISO 8601; les heures d’horaire sont `HH:mm`.
+- Pour afficher une date sans décalage de fuseau, traiter les dates calendaires comme des dates locales de calendrier plutôt que comme un instant UTC.
 
-- Les ressources simples sont généralement enveloppées dans `data`.
-- Les listes paginées ont les clés `data`, `links` et `meta`.
-- Les réponses de pointage ajoutent un `message` au niveau supérieur.
-- Les dates sont des chaînes ISO 8601; `attendance_date` est `YYYY-MM-DD`.
-- Les heures d’horaire sont `HH:mm`.
-- Les réponses d’erreur contiennent au minimum `message`; une erreur de
-  validation peut aussi contenir `errors`, et une erreur métier peut contenir
-  `code` et des détails.
+## 11. Configuration et démarrage local
 
-Gérez les erreurs selon le statut HTTP et affichez le texte fourni par l’API.
-Ne supposez pas que toutes les erreurs ont exactement la même structure.
+Dans `backapi`, configurez la base MySQL, les secrets d’application/JWT et le SMTP. Puis :
 
-## 9. Démarrage local et limites actuelles
+```bash
+php artisan migrate --seed
+php artisan serve
+```
 
-1. Configurer `.env` et la base de données du backend.
-2. Exécuter `php artisan migrate --seed` pour préparer la base et les données de
-   démonstration (les mots de passe et e-mails de seed doivent être configurés).
-3. Démarrer l’API avec `php artisan serve`.
-4. Ouvrir `/docs/api` pour explorer les schémas générés par Scramble.
+Dans `presenceapp`, définissez `API_BASE_URL=http://127.0.0.1:8000/api`, installez les dépendances et lancez `pnpm dev`. Pour les notifications temps réel, configurez Reverb dans le backend et les variables publiques de connexion Reverb dans le frontend. La clé secrète de borne reste côté serveur.
 
-À noter pour planifier l’interface :
-
-- Il n’y a pas de suppression définitive : la route `DELETE` désactive le
-  compte et conserve l’historique.
-- Le backend renvoie le contenu QR, pas une image QR. Le frontend admin doit
-  générer l’image à partir de `badge_qr_payload`.
-- Un badge QR est une preuve de possession, pas une vérification biométrique :
-  une photo ou un badge prêté peut permettre à une autre personne de pointer
-  depuis la borne. Un PIN ou une vérification visuelle par le responsable
-  serait une évolution séparée.
-- L’historique employé nécessite un JWT; le parcours QR seul n’offre pas
-  actuellement d’écran d’historique sans connexion.
+Pour les commandes planifiées, lancez `php artisan schedule:work`; pour les événements en file, lancez `php artisan queue:work`. Consultez également le [cahier des charges backend](cahier-des-charges-backend.md) et le [README du frontend](../../presenceapp/README.md).

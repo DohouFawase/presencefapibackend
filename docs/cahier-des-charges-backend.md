@@ -2,8 +2,8 @@
 
 **Projet :** Gestion de présence et de tâches des employés  
 **Périmètre :** API Laravel du dossier `backapi`  
-**Version du document :** 1.2
-**Date :** 5 décembre 2026
+**Version du document :** 1.3
+**Date :** 6 décembre 2026
 
 ## 1. Objet du document
 
@@ -42,7 +42,9 @@ Le backend doit notamment :
 - Notifications et rapport quotidien envoyé par courriel.
 - Gestion des départements et rattachement des employés.
 - Gestion évoluée des emplois du temps et de leurs affectations.
-- Calcul estimatif de la paie à partir des règles validées par l’entreprise.
+- Parcours RH d’intégration et de départ avec listes de contrôle par employé.
+- Demandes RH des employés, avec décision et suivi de la réponse.
+- Estimation et suivi des paiements de paie à partir du salaire mensuel fixe.
 - Export Excel des rapports autorisés.
 
 ### Hors périmètre de la version actuellement implémentée
@@ -57,8 +59,9 @@ Le backend doit notamment :
 | Acteur | Droits principaux |
 |---|---|
 | Visiteur non connecté | Connexion, demande de réinitialisation du mot de passe et réinitialisation via jeton. |
-| Employé actif | Consulter son compte, son planning, ses pointages, ses tâches et messages; pointer; créer et suivre ses demandes de congé. |
-| Administrateur actif | Consulter et administrer les employés, sites, horaires, pointages, rapports, absences, congés, tâches attribuées et messages. |
+| Employé actif | Consulter son compte, son planning, ses pointages, ses tâches et messages; pointer; créer et suivre ses demandes de congé et demandes RH. |
+| Administrateur actif | Consulter et administrer les employés, sites, horaires, pointages, rapports, absences, congés, tâches attribuées, messages et parcours RH. |
+| RH actif | Gérer les dossiers employés, demandes RH, rémunérations, plannings et listes d’intégration/de départ selon les routes RH dédiées. |
 | Planificateur système | Déclencher les commandes planifiées d’alerte d’absence et de rapport journalier. |
 
 Les routes privées utilisent les middlewares d’authentification et de compte actif. Les routes `/admin/*` sont protégées par le middleware administrateur. Un utilisateur inactif ne doit pas accéder aux routes authentifiées.
@@ -208,6 +211,39 @@ Les rapports de présence et estimations brutes de paie peuvent être exportés 
 - Les exports contenant des données de rémunération doivent être séparés des exports généraux, journalisés et accessibles aux seuls administrateurs habilités.
 - Les exports ne doivent pas exposer de jetons, mots de passe, coordonnées GPS précises ou autres données non nécessaires au rapport.
 
+### 6.15 Parcours d’intégration et de départ du salarié
+
+Chaque dossier employé comprend deux listes de contrôle distinctes : **Arrivée (onboarding)** et **Départ (offboarding)**. Elles permettent au RH et à l’administration de suivre les étapes opérationnelles du cycle de vie. Elles ne représentent pas un statut contractuel et ne calculent pas de paie.
+
+#### Initialisation à la création
+
+Lorsqu’un compte employé est créé, l’application ajoute automatiquement les étapes standard des deux phases. Cette initialisation est idempotente : la relancer ne crée pas de doublons.
+
+| Phase | Étapes standard créées |
+|---|---|
+| Arrivée | Signer les documents d’embauche; créer les accès professionnels; présenter les règles et procédures; prévoir la formation initiale. |
+| Départ | Récupérer le matériel confié; désactiver les accès professionnels; transmettre les dossiers en cours; finaliser les documents de départ. |
+
+La création du compte permet aussi de renseigner le profil, le département, le site et les jours travaillés, puis d’émettre les accès et le badge de pointage. Le planning doit être vérifié ou attribué selon les jours réellement travaillés par la personne.
+
+#### Suivi des étapes
+
+- Le RH ou l’administration consulte les deux listes depuis le dossier de l’employé.
+- Une personne autorisée peut ajouter une étape personnalisée à l’arrivée ou au départ, la marquer comme terminée, la rouvrir ou la supprimer.
+- Chaque étape est liée à un employé et à une phase. Sa complétion enregistre la date et l’utilisateur responsable.
+- Les ajouts, changements d’état et suppressions sont conservés dans l’historique d’audit RH.
+- La checklist est un suivi manuel : une étape incomplète ne bloque pas la paie, la connexion ni les autres opérations; aucun rappel automatique n’est envoyé pour le moment.
+
+#### Traitement d’un départ
+
+Une demande de démission est examinée par le RH ou l’administration. Une approbation et la date d’effet convenue sont conservées et communiquées à l’employé. La demande approuvée ne désactive pas automatiquement son compte. Le RH prépare le départ avec la liste de contrôle; un utilisateur autorisé désactive séparément le compte à la date décidée. Les pointages et historiques existants restent conservés.
+
+Le système ne calcule pas automatiquement le dernier jour, ne génère pas les documents de sortie, ne révoque pas les accès à des services externes et ne démarre pas automatiquement les étapes de départ à l’approbation. Ces actions doivent être effectuées par les personnes responsables et suivies dans la checklist.
+
+#### Accès API
+
+Les listes de contrôle sont exposées sous `/v1/admin` et `/v1/hr`, et protégées par authentification et rôle correspondant. Seuls les comptes employés peuvent être la cible de ces listes. L’ajout, la mise à jour et la suppression sont journalisés.
+
 ## 7. Catalogue des routes API
 
 Toutes les routes ci-dessous sont préfixées par `/api`, sauf mention contraire. Les endpoints métier sont sous `/v1`.
@@ -285,6 +321,10 @@ Toutes les routes ci-dessous sont préfixées par `/api`, sauf mention contraire
 | POST | `/v1/admin/schedule-templates/{scheduleTemplate}/apply` | Appliquer le modèle à un employé ou à un département. |
 | GET | `/v1/admin/users/{user}/compensation` | Consulter l’historique des rémunérations mensuelles brutes. |
 | POST | `/v1/admin/users/{user}/compensation` | Enregistrer une rémunération et sa date d’effet. |
+| GET, POST | `/v1/admin/users/{user}/lifecycle-tasks` | Consulter les étapes du parcours ou en ajouter une. |
+| PATCH, DELETE | `/v1/admin/lifecycle-tasks/{task}` | Modifier l’état d’une étape ou la supprimer. |
+| GET, POST | `/v1/hr/users/{user}/lifecycle-tasks` | Consulter les étapes ou en ajouter une en tant que RH. |
+| PATCH, DELETE | `/v1/hr/lifecycle-tasks/{task}` | Modifier l’état d’une étape ou la supprimer en tant que RH. |
 | GET | `/v1/admin/payroll/estimate?month=YYYY-MM` | Produire l’estimation mensuelle brute, filtrable par département. |
 | GET | `/v1/admin/payroll/estimate/export?month=YYYY-MM` | Exporter l’estimation en XLSX. |
 | GET | `/v1/admin/reports/attendance/export?from=YYYY-MM-DD&to=YYYY-MM-DD` | Exporter le rapport de présence filtré en XLSX. |
